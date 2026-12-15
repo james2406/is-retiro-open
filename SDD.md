@@ -743,5 +743,5 @@ no trace in how Google indexes, ranks or summarises the page.
 - Copy lives in `public/ads/suru/es.html` and `en.html`. If it changes length,
   re-measure the banner's height at each breakpoint and update
   `RESERVED_HEIGHT`.
-- Links: the CTA goes to `https://app.granops.com/s/cggyuk` and the address
+- Links: the CTA goes to `https://loyalty.granops.com/s/cggyuk?src=retiro` and the address
   goes to Suru Café's Google Maps listing.
