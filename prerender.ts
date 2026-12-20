@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fetchRetiroStatus } from "./src/utils/madridApi";
+import { fetchMadridStatus } from "./api/status";
 import { resolveParkHours } from "./src/utils/parkHours";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,7 @@ async function prerender() {
   // 1. Fetch Data (Strict Error Handling)
   let statusData;
   try {
-    statusData = await fetchRetiroStatus();
+    statusData = await fetchMadridStatus();
     console.log("Fetched Retiro Status:", JSON.stringify(statusData, null, 2));
   } catch (error) {
     console.error("CRITICAL: Failed to fetch Retiro status during build.");

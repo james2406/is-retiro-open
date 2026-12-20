@@ -1,29 +1,198 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import test, { type TestContext } from "node:test";
 import { fetchRetiroStatus } from "./madridApi";
+import handler from "../../api/status";
 
-test("Madrid alert code 7 is treated as closed", async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
+const request = globalThis.fetch;
 
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    name: "ALERTAS CLIMATOLÓGICAS PARQUES",
-    features: [{
-      attributes: {
+async function serve(t: TestContext, upstream: typeof fetch) {
+  t.mock.method(globalThis, "fetch", upstream);
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  return `http://127.0.0.1:${address.port}/api/status`;
+}
+
+function madrid(code: unknown) {
+  return {
+    features: [
+      { attributes: { ZONA_VERDE: "Casa de Campo", ALERTA_DESCRIPCION: 1 } },
+      { attributes: {
         ZONA_VERDE: "Jardines del Buen Retiro",
-        ALERTA_DESCRIPCION: 7,
+        ALERTA_DESCRIPCION: code,
         FECHA_INCIDENCIA: "14/08/2026",
-        HORARIO_INCIDENCIA: null,
-        OBSERVACIONES: null,
+        HORARIO_INCIDENCIA: "De 10:00H a 12:00H",
+        OBSERVACIONES: "Obras en el estanque",
         PREVISION_APERTURA: null,
+      } },
+    ],
+  };
+}
+
+test("GET shares a verified reading for one minute only at the Vercel CDN", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-14T10:15:00Z") });
+  const url = await serve(t, async () => Response.json(madrid(3)));
+  const response = await request(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  assert.equal(response.headers.get("vercel-cdn-cache-control"), "public, max-age=60, must-revalidate");
+  assert.equal(response.headers.get("cache-control"), "public, max-age=0, must-revalidate");
+  const reading = await response.json();
+  assert.deepEqual(reading, {
+    code: 3, status: "open", message: "Estado actual del parque",
+    incidents: "De 10:00H a 12:00H", observations: "Obras en el estanque",
+    source_updated_at: "14/08/2026", predicted_opening: null,
+    updated_at: "2026-08-14T10:15:00.000Z",
+  });
+});
+
+test("OPTIONS allows cross-origin GET without requesting a reading", async (t) => {
+  let upstreamRequests = 0;
+  const url = await serve(t, async () => {
+    upstreamRequests++;
+    return Response.json(madrid(1));
+  });
+  const result = await request(url, { method: "OPTIONS" });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("access-control-allow-methods"), "GET, OPTIONS");
+  assert.equal(result.headers.get("access-control-allow-origin"), "*");
+  assert.equal(upstreamRequests, 0);
+});
+
+test("GET preserves codes 1–6 and treats Madrid code 7 as closed", async (t) => {
+  const cases = [
+    [1, 1, "open"], [2, 2, "open"], [3, 3, "open"], [4, 4, "restricted"],
+    [5, 5, "closed"], [6, 6, "closed"], [7, 6, "closed"],
+  ];
+  let alert: unknown;
+  const url = await serve(t, async () => Response.json(madrid(alert)));
+  for (const [input, code, status] of cases) {
+    alert = input;
+    const result = await request(url);
+    const reading = await result.json();
+    assert.equal(result.status, 200);
+    assert.deepEqual([reading.code, reading.status], [code, status]);
+  }
+});
+
+test("GET never caches or infers open from an unusable Madrid response", async (t) => {
+  const failures = [
+    ...[undefined, null, 0, "1", false, {}, -1, 3.5, 8].map(code => Response.json(madrid(code))),
+    Response.json({ features: [] }),
+    Response.json({ features: [{ attributes: { ZONA_VERDE: "El Retiro", ALERTA_DESCRIPCION: 3, OBSERVACIONES: {} } }] }),
+    Response.json({ features: [{ attributes: { ZONA_VERDE: "Fuera del Retiro", ALERTA_DESCRIPCION: 1 } }] }),
+    Response.json({ features: [null] }),
+    Response.json({ error: "Layer unavailable" }),
+    new Response("broken JSON"),
+    new Response("unavailable", { status: 503 }),
+  ];
+  const url = await serve(t, async () => {
+    const next = failures.shift();
+    if (!next) throw new Error("offline");
+    return next;
+  });
+  const count = failures.length + 1; // Last request simulates transport failure.
+  for (let i = 0; i < count; i++) {
+    const result = await request(url);
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.equal(result.headers.get("vercel-cdn-cache-control"), null);
+    const body = await result.json();
+    assert.ok(body.error);
+    assert.equal(body.updated_at, undefined);
+    assert.equal(body.code, undefined);
+  }
+});
+
+test("the Madrid deadline includes a body stalled after HTTP 200", { timeout: 2000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const url = await serve(t, async (_, init) => {
+    const body = new ReadableStream({
+      start(controller) {
+        init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        setImmediate(() => t.mock.timers.tick(8_000));
       },
-    }],
-  }));
+    });
+    return new Response(body);
+  });
+  const result = await request(url);
+  assert.equal(result.status, 504);
+  assert.ok((await result.json()).error);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+});
 
-  const status = await fetchRetiroStatus();
+test("simulations are isolated to preview and development and never shared", async (t) => {
+  const environment = process.env.VERCEL_ENV;
+  t.after(() => {
+    if (environment === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = environment;
+  });
+  const url = await serve(t, async () => Response.json(madrid(3)));
+  for (const env of ["preview", "development"]) {
+    process.env.VERCEL_ENV = env;
+    const simulated = await request(url + "?mock=true&code=6");
+    assert.equal((await simulated.json()).code, 6);
+    assert.equal(simulated.headers.get("cache-control"), "no-store");
+    assert.equal(simulated.headers.get("vercel-cdn-cache-control"), null);
+    const unavailable = await request(url + "?mock=unavailable");
+    assert.equal(unavailable.status, 502);
+    assert.equal(unavailable.headers.get("cache-control"), "no-store");
+    assert.equal((await (await request(url)).json()).code, 3);
+  }
+  process.env.VERCEL_ENV = "production";
+  const live = await request(url + "?mock=true&code=6");
+  assert.equal((await live.json()).code, 3);
+});
 
-  assert.deepEqual(
-    { code: status.code, status: status.status },
-    { code: 6, status: "closed" },
-  );
+const cachedReading = {
+  status: "open", code: 3, message: "Estado actual del parque",
+  incidents: null, observations: null, updated_at: "2026-08-14T10:00:00.000Z",
+  source_updated_at: "14/08/2026", predicted_opening: null,
+};
+
+test("browser and server use one status path and preserve the last successful check", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+    requests.push(String(url));
+    return Response.json(cachedReading);
+  });
+  assert.deepEqual(await fetchRetiroStatus(), cachedReading);
+  assert.deepEqual(await fetchRetiroStatus({
+    origin: "https://example.org", search: "?lang=en&utm_source=ignored",
+  }), cachedReading);
+  assert.deepEqual(requests, ["/api/status", "https://example.org/api/status"]);
+});
+
+test("failed and malformed API replies cannot become a successful poll", async (t) => {
+  const failures = [
+    Response.json(cachedReading, { status: 502 }),
+    new Response("broken JSON"),
+    Response.json({}),
+    ...[null, 0, "3", 3.5, 7].map(code => Response.json({ ...cachedReading, code })),
+    Response.json({ ...cachedReading, status: "closed" }),
+    Response.json({ ...cachedReading, updated_at: "invalid" }),
+    Response.json({ ...cachedReading, updated_at: "0" }),
+    Response.json({ ...cachedReading, observations: {} }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => failures.shift());
+  while (failures.length) await assert.rejects(fetchRetiroStatus());
+});
+
+test("server simulations forward only mock and code to a separate URL", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+    requests.push(String(url));
+    return Response.json(cachedReading);
+  });
+  const origin = "https://example.org";
+  await fetchRetiroStatus({ origin, search: "?mock=true&code=3&utm_source=test" });
+  await fetchRetiroStatus({ origin, search: "?mock=unavailable" });
+  assert.deepEqual(requests, [
+    origin + "/api/status?mock=true&code=3",
+    origin + "/api/status?mock=unavailable",
+  ]);
 });

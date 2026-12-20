@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { RetiroStatus } from "../types";
-import { fetchRetiroStatus, getMockData } from "../utils/madridApi";
+import { fetchRetiroStatus } from "../utils/madridApi";
 
 interface UseRetiroStatusResult {
   data: RetiroStatus | null;
@@ -37,7 +37,7 @@ export function useRetiroStatus(
     builtAt ?? initialData?.updated_at ?? null,
   );
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(
-    initialData ? Date.now() : null,
+    initialData ? Date.parse(initialData.updated_at) : null,
   );
   const prevFingerprint = useRef<string | null>(
     initialData ? statusFingerprint(initialData) : null,
@@ -45,22 +45,8 @@ export function useRetiroStatus(
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['retiroStatus'],
-    queryFn: async () => {
-      // Check for mock mode
-      if (isBrowser) {
-        const urlParams = new URLSearchParams(window.location.search);
-        const mockParam = urlParams.get("mock");
-        const codeParam = urlParams.get("code");
-
-        if (mockParam === "true" || codeParam) {
-          const mockCode = codeParam ? parseInt(codeParam, 10) : undefined;
-          await new Promise(resolve => setTimeout(resolve, 500));
-          return getMockData(mockCode);
-        }
-      }
-
-      return fetchRetiroStatus();
-    },
+    queryFn: () => fetchRetiroStatus(),
+    retry: false,
     initialData: initialData || undefined,
     initialDataUpdatedAt: initialData?.updated_at ? new Date(initialData.updated_at).getTime() : undefined,
     // If the data is older than 60s, it will be considered stale immediately and refetch in background
@@ -71,7 +57,7 @@ export function useRetiroStatus(
   // Detect data changes across refetches and update lastChangedAt + lastCheckedAt
   useEffect(() => {
     if (!data) return;
-    setLastCheckedAt(Date.now());
+    setLastCheckedAt(Date.parse(data.updated_at));
     const fp = statusFingerprint(data);
     if (prevFingerprint.current === null) {
       // First fetch (no initial data) — seed fingerprint and ensure lastChangedAt is set
