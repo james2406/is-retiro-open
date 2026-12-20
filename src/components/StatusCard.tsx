@@ -12,7 +12,7 @@ import {
   type ClosureAdvisoryState,
 } from "../utils/closureAdvisory";
 import { formatIncidentHours } from "../utils/incidentHours";
-import type { ParkHoursInfo } from "../utils/parkHours";
+import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 import { resolvePrimaryStatus } from "../utils/primaryStatus";
 
 interface StatusCardProps {
@@ -32,6 +32,11 @@ const checkTime = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+
+function historicalStatus(previous: RetiroStatus, t: Translations) {
+  const hours = resolveParkHours(new Date(previous.updated_at));
+  return hours.state === "closed_for_night" ? t.status[5].big : t.status[previous.code].big;
+}
 
 export function StatusCard({
   data,
@@ -241,7 +246,7 @@ export function StatusCard({
         {/* Keep history accessible without announcing an old answer as current. */}
         {previous && (
           <aside className="mt-6 text-center" style={{ color: theme.textColor }}>
-            <p className="font-semibold">{t.previousStatus} · {t.status[previous.code].big}</p>
+            <p className="font-semibold">{t.previousStatus} · {historicalStatus(previous, t)}</p>
             <p>
               {t.lastChecked} · <time dateTime={previous.updated_at}>{checkTime.format(new Date(previous.updated_at))}</time>
             </p>
