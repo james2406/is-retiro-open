@@ -22,11 +22,12 @@ function reading(code, observations = null) {
 
 const staleSnapshot = { ...reading(6), updated_at: "2026-01-14T12:00:00Z" };
 
-async function serve(t, respond) {
+async function serve(t, respond, { beforeHandlerMs = 0 } = {}) {
   const { default: es } = await import("../api/es.mjs");
   const { default: en } = await import("../api/en.mjs");
   t.mock.method(globalThis, "fetch", respond);
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
+    if (beforeHandlerMs) await new Promise(resolve => setTimeout(resolve, beforeHandlerMs));
     const { pathname } = new URL(req.url, site);
     return (pathname === "/en" ? en : es)(req, res);
   });
@@ -90,12 +91,12 @@ async function startPreview(t) {
   return "http://127.0.0.1:" + server.httpServer.address().port;
 }
 
-async function openPage(t, now = daytime, javaScriptEnabled = true) {
+async function openPage(t, { now = daytime, realClock = false, javaScriptEnabled = true } = {}) {
   const browser = await launchChromium();
   t.after(() => browser.close());
   const page = await browser.newPage({ javaScriptEnabled, timezoneId: "America/Los_Angeles" });
   page.setDefaultTimeout(5000);
-  if (javaScriptEnabled && now !== null) {
+  if (javaScriptEnabled && !realClock) {
     await page.clock.install({ time: now - 1000 });
     await page.clock.pauseAt(now);
   }
@@ -126,7 +127,17 @@ async function holdScripts(page) {
   return release;
 }
 
-async function waitForNextPoll(t, page) {
+function agedReading(t, ageMs, code = 3) {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  return { ...reading(code), updated_at: new Date(daytime - ageMs).toISOString() };
+}
+
+function stubFailedWeather(page) {
+  return page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+}
+
+async function advanceToNextPoll(t, page) {
   t.mock.timers.tick(60_000);
   const poll = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
   await page.clock.runFor(60_000);
@@ -173,7 +184,7 @@ for (const [path, lang, answer, restriction] of [
     let current = reading(3);
     const origin = await serve(t, async url => Response.json(url.endsWith("/status.json") ? staleSnapshot : current));
     // A fast device clock must not trigger a redundant request.
-    const page = await openPage(t, lang === "en" ? daytime + 300_000 : daytime);
+    const page = await openPage(t, { now: lang === "en" ? daytime + 300_000 : daytime });
     const polls = [];
     await page.route("**/api/status*", route => {
       polls.push(route.request().url());
@@ -238,9 +249,7 @@ for (const [path, lang, answer, restriction] of [
 }
 
 test("the server's status request counts only once toward the age at hydration", async t => {
-  process.env.VERCEL_ENV = "production";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const cached = { ...reading(3), updated_at: new Date(daytime - 57_000).toISOString() };
+  const cached = agedReading(t, 57_000);
   const origin = await serve(t, async () => {
     t.mock.timers.tick(2_000);
     return Response.json(cached);
@@ -249,7 +258,7 @@ test("the server's status request counts only once toward the age at hydration",
   const release = await holdScripts(page);
   let polls = 0;
   await page.route("**/api/status", route => { polls++; return route.fulfill({ json: cached }); });
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await stubFailedWeather(page);
   await page.goto(origin + "/en", { waitUntil: "commit" });
   await page.clock.runFor(2_000); // The same two seconds elapsed on the device.
   release();
@@ -259,20 +268,33 @@ test("the server's status request counts only once toward the age at hydration",
   assert.equal(await page.getByRole("status").locator("time").getAttribute("datetime"), cached.updated_at);
 });
 
+test("delay before the page handler starts does not invalidate a fresh poll", async t => {
+  const cached = agedReading(t, 58_500);
+  const origin = await serve(t, async () => Response.json(cached), { beforeHandlerMs: 2200 });
+  const page = await openPage(t, { realClock: true });
+  await stubFailedWeather(page);
+  await page.route("**/api/status", route => route.fulfill({ json: cached }));
+  const recheck = page.waitForResponse("**/api/status");
+  await page.goto(origin + "/en");
+  await recheck;
+  await page.waitForTimeout(100);
+  const status = page.getByRole("status");
+  assert.doesNotMatch(await status.innerText(), /Status unavailable/);
+  assert.equal(await status.locator("time").getAttribute("datetime"), cached.updated_at);
+});
+
 test("a reading can expire before the first HTML byte arrives", async t => {
-  process.env.VERCEL_ENV = "production";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const cached = { ...reading(3), updated_at: new Date(daytime - 59_000).toISOString() };
+  const cached = agedReading(t, 59_000);
   const origin = await serve(t, async () => Response.json(cached));
   // Keep the browser's real navigation timing while delaying delivery of the rendered HTML.
-  const page = await openPage(t, null);
+  const page = await openPage(t, { realClock: true });
   await page.route("**/en", async route => {
     const response = await route.fetch();
     await new Promise(resolve => setTimeout(resolve, 1200));
     t.mock.timers.tick(1200);
     await route.fulfill({ response });
   });
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await stubFailedWeather(page);
   await page.route("**/api/status", route => route.fulfill({ json: reading(6) }));
   const recheck = page.waitForResponse("**/api/status");
   const response = await page.goto(origin + "/en");
@@ -284,13 +306,11 @@ test("a reading can expire before the first HTML byte arrives", async t => {
 });
 
 test("a reading that expires while scripts load is rechecked on hydration", async t => {
-  process.env.VERCEL_ENV = "production";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const cached = { ...reading(3), updated_at: new Date(daytime - 50_000).toISOString() };
+  const cached = agedReading(t, 50_000);
   const origin = await serve(t, async () => Response.json(cached));
-  const page = await openPage(t, daytime - 300_000); // A slow device clock must not hide expiry.
+  const page = await openPage(t, { now: daytime - 300_000 }); // A slow device clock must not hide expiry.
   const release = await holdScripts(page);
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await stubFailedWeather(page);
   let checks = 0;
   await page.route("**/api/status", route => route.fulfill({ json: ++checks === 1 ? cached : reading(6) }));
 
@@ -306,7 +326,7 @@ test("a reading that expires while scripts load is rechecked on hydration", asyn
   // The repeated cached response is now 80 seconds old.
   await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
   assert.equal(checks, 1);
-  await waitForNextPoll(t, page);
+  await advanceToNextPoll(t, page);
   await status.getByRole("heading", { name: "CLOSED" }).waitFor();
   assert.equal(checks, 2);
 });
@@ -317,8 +337,8 @@ test("Madrid opening crossed during hydration and winter closing in an active ta
   const closing = Date.parse("2026-01-15T21:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now: opening - 1000 });
   const origin = await serve(t, async () => Response.json(reading(3)));
-  const page = await openPage(t, opening + 1000);
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  const page = await openPage(t, { now: opening + 1000 });
+  await stubFailedWeather(page);
   const status = page.getByRole("status");
   const response = await page.goto(origin + "/en");
   assert.ok((await response.text()).includes("Night hours"));
@@ -362,7 +382,7 @@ test("municipal text stays literal across server rendering and hydration", async
   const observation = '</script><script>window.injected=true</script> $& __THEME__ <!--app-html--> ñ';
   const origin = await serve(t, async () => Response.json(reading(2, observation)));
   const page = await openPage(t);
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await stubFailedWeather(page);
   const response = await page.goto(origin);
   assert.ok(!(await response.text()).includes("<script>window.injected"));
   await page.locator("iframe").waitFor({ state: "attached" });
@@ -376,7 +396,7 @@ test("without JavaScript, both pages track new readings and show hours and an of
   let code;
   const origin = await serve(t, async () =>
     code ? Response.json(reading(code)) : new Response(null, { status: 502 }));
-  const page = await openPage(t, daytime, false);
+  const page = await openPage(t, { javaScriptEnabled: false });
   for (const [path, text] of [["/", "Estado no disponible"], ["/en", "Status unavailable"]]) {
     const status = page.getByRole("status");
     code = 3;
@@ -500,12 +520,10 @@ test("the legacy URL redirects to the current reading and propagates outages", a
 });
 
 test("an expired API reading stays unavailable through startup until a new check succeeds", async t => {
-  process.env.VERCEL_ENV = "production";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const expired = { ...reading(6), updated_at: new Date(daytime - 60_001).toISOString() };
+  const expired = agedReading(t, 60_001, 6);
   const origin = await serve(t, async () => Response.json(expired));
-  const page = await openPage(t, daytime + 300_000); // A fast device clock cannot invalidate a fresh check.
-  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  const page = await openPage(t, { now: daytime + 300_000 }); // A fast device clock cannot invalidate a fresh check.
+  await stubFailedWeather(page);
   let checks = 0;
   await page.route("**/api/status", route => route.fulfill({ json: ++checks === 1 ? expired : reading(3) }));
   const checked = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
@@ -524,7 +542,7 @@ test("an expired API reading stays unavailable through startup until a new check
   const status = page.getByRole("status");
   assert.equal(await status.getByRole("heading").innerText(), "Status unavailable");
   assert.equal(checks, 1);
-  await waitForNextPoll(t, page);
+  await advanceToNextPoll(t, page);
   assert.equal(await status.getByRole("heading").innerText(), "OPEN*");
   assert.equal(checks, 2);
 });
@@ -597,4 +615,31 @@ test("the English trailing slash redirects permanently and preserves the query",
   assert.ok((await page.text()).includes(">OPEN*</h1>"));
   const manifest = await request(origin + "/en/manifest.webmanifest", { redirect: "error" });
   assert.equal((await manifest.json()).start_url, "/en");
+});
+
+test("without navigation timing, delayed hydration rechecks park status and polling continues", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const origin = await serve(t, async () => Response.json(reading(3)));
+  const page = await openPage(t);
+  await page.addInitScript(() => { performance.getEntriesByType = undefined; });
+  const release = await holdScripts(page);
+  await stubFailedWeather(page);
+  let code = 6;
+  await page.route("**/api/status", route => route.fulfill({ json: reading(code) }));
+
+  await page.goto(origin + "/en", { waitUntil: "commit" });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "OPEN*" }).waitFor();
+  t.mock.timers.tick(61_000);
+  await page.clock.runFor(61_000);
+  const recheck = page.waitForResponse("**/api/status");
+  release();
+  await recheck;
+  await page.clock.runFor(100);
+  await status.getByRole("heading", { name: "CLOSED" }).waitFor();
+
+  code = 1;
+  await advanceToNextPoll(t, page);
+  await status.getByRole("heading", { name: "OPEN", exact: true }).waitFor();
 });

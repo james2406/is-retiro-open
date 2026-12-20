@@ -5,23 +5,36 @@ import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 
 const queryKey = ["retiroStatus"];
 
-export function useRetiroStatus(initialData: RetiroStatus | null, requestReceivedAt?: number) {
-  const [serverNow] = useState(() => {
-    if (requestReceivedAt === undefined || typeof window === "undefined") return Date.now;
-    // Pair receipt on the server with the browser's request start. This counts
-    // delivery and script loading, erring early by the outbound network delay.
-    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    const start = navigation?.requestStart ?? 0;
-    return () => requestReceivedAt + (performance.now() - start);
-  });
+export interface PageTiming {
+  requestReceivedAt: number;
+  renderedAt: number;
+  /** Browser time when the inline page data was parsed, before hydration. */
+  parsedAt?: number;
+}
+
+function serverTimeBounds(timing?: PageTiming) {
+  if (!timing || typeof window === "undefined") return { earliest: Date.now, latest: Date.now };
+  const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const sent = navigation?.requestStart ?? 0;
+  const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
+  // The server received the request after it was sent and rendered the page
+  // before it arrived. Recheck on possible expiry, reject only on known expiry.
+  return {
+    latest: () => timing.requestReceivedAt + (performance.now() - sent),
+    earliest: () => timing.renderedAt + (performance.now() - received),
+  };
+}
+
+export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
+  const [serverNow] = useState(() => serverTimeBounds(timing));
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
     queryKey,
-    queryFn: () => fetchRetiroStatus({ now: serverNow }),
+    queryFn: () => fetchRetiroStatus({ now: serverNow.earliest }),
     retry: false,
     initialData: initialData ?? undefined,
     initialDataUpdatedAt: initialData
-      ? Date.now() - (serverNow() - Date.parse(initialData.updated_at))
+      ? Date.now() - (serverNow.latest() - Date.parse(initialData.updated_at))
       : undefined,
     staleTime: STATUS_MAX_AGE_MS,
     refetchInterval: STATUS_MAX_AGE_MS,
@@ -59,7 +72,7 @@ export function useRetiroStatus(initialData: RetiroStatus | null, requestReceive
       if (document.hidden || !navigator.onLine) return;
       // Some platforms pause the monotonic clock while asleep.
       const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
-      if (isError || !data || overdue || serverNow() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
+      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
         void refetch({ cancelRefetch: false });
       }
     };

@@ -4,7 +4,7 @@ import { getStatusType } from "./statusType.js";
 export const STATUS_MAX_AGE_MS = 60_000;
 
 interface StatusRequest {
-  /** Conservative estimate of server time when polling from a hydrated page. */
+  /** Earliest possible server time when polling from a hydrated page. */
   now?: () => number;
   /** Server rendering supplies a trusted site origin and optional preview credentials. */
   origin?: string;
@@ -51,7 +51,13 @@ export async function fetchRetiroStatus({
   if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
   const data: unknown = await response.json();
   if (!isReading(data)) throw new Error("Invalid park status response");
-  if (now() - Date.parse(data.updated_at) > STATUS_MAX_AGE_MS) {
+  // A slow HTML download or a sleeping tab can leave the browser estimate
+  // behind. Cached replies retain the original Date and advance their Age.
+  const date = Date.parse(response.headers.get("Date") ?? "");
+  const age = Number(response.headers.get("Age"));
+  const responseTime = date + (Number.isFinite(age) && age > 0 ? age * 1000 : 0);
+  const checkedAt = Date.parse(data.updated_at);
+  if (now() - checkedAt > STATUS_MAX_AGE_MS || responseTime - checkedAt > STATUS_MAX_AGE_MS) {
     throw new Error("Expired park status response");
   }
   return data;

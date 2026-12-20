@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Trees } from "lucide-react";
-import { useRetiroStatus } from "./hooks/useRetiroStatus";
+import { useRetiroStatus, type PageTiming } from "./hooks/useRetiroStatus";
 import { useWeatherWarnings } from "./hooks/useWeatherWarnings";
 import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
@@ -16,7 +16,7 @@ export interface AppProps {
   locale: Locale;
   initialHours: ParkHoursInfo;
   fixedHours?: boolean;
-  requestReceivedAt?: number;
+  timing?: PageTiming;
 }
 
 function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
@@ -42,8 +42,8 @@ function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
   return hours;
 }
 
-function App({ initialData, locale, initialHours, fixedHours, requestReceivedAt }: AppProps) {
-  const { data, previous } = useRetiroStatus(initialData, requestReceivedAt);
+function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps) {
+  const { data, previous } = useRetiroStatus(initialData, timing);
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours(initialHours, fixedHours);
   const t = getTranslations(locale);

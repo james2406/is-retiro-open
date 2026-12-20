@@ -30,15 +30,17 @@ export async function servePage(
 
   const time = url?.searchParams.get("time");
   const fixedHours = time === "day" || time === "night";
-  const now = new Date();
+  const timing = { requestReceivedAt, renderedAt: Date.now() };
+  const now = new Date(timing.renderedAt);
   if (fixedHours) now.setUTCHours(time === "day" ? 12 : 1);
   const initialHours = resolveParkHours(now);
-  const props: AppProps = { initialData, locale, initialHours, fixedHours, requestReceivedAt };
+  const props: AppProps = { initialData, locale, initialHours, fixedHours, timing };
   const markup = renderToString(<Providers><App {...props} /></Providers>);
   const { theme } = resolvePrimaryStatus(initialData?.code, initialHours.state);
   const html = pageMetadata(template, initialData, locale, initialHours, siteOrigin)
     .replaceAll("__THEME__", theme.bgColor)
-    .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)}</script>`)
+    .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)};
+      window.__INITIAL_PAGE__.timing.parsedAt=performance.now()</script>`)
     .replace("<!--app-html-->", () => markup);
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");

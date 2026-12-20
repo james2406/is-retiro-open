@@ -224,6 +224,19 @@ test("browser and server use one status path and preserve the last successful ch
   assert.deepEqual(requests, ["/api/status", "https://example.org/api/status"]);
 });
 
+test("response headers can prove expiry even when the browser's time estimate lags", async t => {
+  const checkedAt = Date.parse(cachedReading.updated_at);
+  const now = () => checkedAt + 58_500;
+  const headers = new Headers({ Date: "Fri, 14 Aug 2026 10:00:00 GMT", Age: "59" });
+  t.mock.method(globalThis, "fetch", async () => Response.json(cachedReading, { headers }));
+  assert.deepEqual(await fetchRetiroStatus({ now }), cachedReading);
+  headers.set("Age", "61");
+  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  headers.delete("Age");
+  headers.set("Date", "Fri, 14 Aug 2026 10:01:01 GMT");
+  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+});
+
 test("failed and malformed API replies cannot become a successful poll", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(cachedReading.updated_at) });
   let reply = Response.json(cachedReading, { status: 502 });
