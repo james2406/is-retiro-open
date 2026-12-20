@@ -11,7 +11,8 @@
     "test": "tsx --test api/**/*.test.ts src/**/*.test.ts",
     "preview": "vite preview",
     "generate-og": "tsx scripts/generate-og-images.ts",
-    "test:startup": "npm run build && node --test tests/startup.test.mjs"
+    "test:startup": "npm run build && node --test tests/startup.test.mjs",
+    "test:recovery": "tsx --test tests/recovery.test.ts"
   },
   "keywords": [
     "retiro",

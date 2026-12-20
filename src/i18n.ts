@@ -2,7 +2,6 @@ export type Locale = "es" | "en";
 
 export interface Translations {
   headerTitle: string;
-  loading: string;
   incidentDate: string;
   incidentHours: string;
   reopeningMissingObservations: string;
@@ -30,14 +29,13 @@ export interface Translations {
     5: { big: string; description: string };
     6: { big: string; description: string };
   };
-  error: { big: string; description: string };
-  offline: { big: string; description: string };
+  previousStatus: string;
+  unavailable: { big: string; description: string };
 }
 
 const translations: Record<Locale, Translations> = {
   es: {
     headerTitle: "¿Está abierto el Retiro?",
-    loading: "Cargando...",
     incidentDate: "Fecha de la incidencia",
     incidentHours: "Horario de la incidencia",
     reopeningMissingObservations: "El Ayuntamiento remite a las observaciones sobre la reapertura, pero no se han facilitado.",
@@ -74,12 +72,14 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
       6: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
     },
-    error: { big: "?", description: "Error obteniendo datos." },
-    offline: { big: "?", description: "Sin conexión." },
+    previousStatus: "Estado anterior",
+    unavailable: {
+      big: "Estado no disponible",
+      description: "No se ha podido comprobar el estado actual del parque.",
+    },
   },
   en: {
     headerTitle: "Is Retiro Open?",
-    loading: "Loading...",
     incidentDate: "Incident date",
     incidentHours: "Incident hours",
     reopeningMissingObservations: "Madrid refers to observations about reopening, but none were provided.",
@@ -116,8 +116,11 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CLOSED", description: "Closed due to weather warning." },
       6: { big: "CLOSED", description: "Closed due to weather warning." },
     },
-    error: { big: "?", description: "Error fetching data." },
-    offline: { big: "?", description: "No internet connection." },
+    previousStatus: "Previous status",
+    unavailable: {
+      big: "Status unavailable",
+      description: "We couldn’t verify the current park status.",
+    },
   },
 };
 

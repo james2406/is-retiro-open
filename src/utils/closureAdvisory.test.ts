@@ -78,7 +78,7 @@ test("weather simulations are limited to non-cacheable development and preview c
         json() {},
       };
       await handler(
-        { method: "GET", query: { mock: "true", warning: "true" } } as Parameters<typeof handler>[0],
+        { method: "GET", query: { mock: "true", warning: "true" } } as unknown as Parameters<typeof handler>[0],
         response as unknown as Parameters<typeof handler>[1],
       );
       assert.equal(status, env === "production" ? 503 : 200);

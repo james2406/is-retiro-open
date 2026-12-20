@@ -42,7 +42,7 @@ function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
 }
 
 function App({ initialData, locale, initialHours, fixedHours }: AppProps) {
-  const { data, loading, error, isOffline } = useRetiroStatus(initialData);
+  const { data, previous } = useRetiroStatus(initialData);
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours(initialHours, fixedHours);
   const t = getTranslations(locale);
@@ -81,9 +81,7 @@ function App({ initialData, locale, initialHours, fixedHours }: AppProps) {
         {/* Main Status Card */}
         <StatusCard
           data={data}
-          loading={loading}
-          error={error}
-          isOffline={isOffline}
+          previous={previous}
           weatherWarnings={weatherWarnings}
           parkHours={parkHours}
           t={t}
