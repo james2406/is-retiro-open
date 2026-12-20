@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build:client": "tsc && vite build --outDir dist",
-    "build:server": "vite build --ssr src/entry-server.tsx --outDir dist/server",
-    "build": "npm run build:client && npm run build:server && tsx prerender.ts",
+    "build:server": "node scripts/build-server.mjs",
+    "build": "npm run build:client && npm run build:server",
     "test": "tsx --test api/**/*.test.ts src/**/*.test.ts",
     "preview": "vite preview",
-    "generate-og": "tsx scripts/generate-og-images.ts"
+    "generate-og": "tsx scripts/generate-og-images.ts",
+    "test:startup": "npm run build && node --test tests/startup.test.mjs",
+    "test:recovery": "tsx --test tests/recovery.test.ts"
   },
   "keywords": [
     "retiro",
@@ -38,6 +40,8 @@
     "@vercel/node": "^5.5.28",
     "@vitejs/plugin-react": "^5.1.2",
     "canvas": "^3.2.1",
+    "esbuild": "^0.27.0",
+    "playwright": "^1.66.1",
     "tailwindcss": "^4.1.18",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",

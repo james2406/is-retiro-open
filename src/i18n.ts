@@ -2,13 +2,13 @@ export type Locale = "es" | "en";
 
 export interface Translations {
   headerTitle: string;
-  loading: string;
-  statusUpdated: string;
+  incidentDate: string;
+  incidentHours: string;
+  closureWithHours: string;
+  reopeningMissingObservations: string;
+  reopeningObservations: string;
+  reopeningInspections: string;
   lastChecked: string;
-  yesterday: string;
-  daysAgo: string;
-  justNow: string;
-  minutesAgo: string;
   likelyClosedNowAlert: string;
   likelyClosedNowDescription: string;
   warningSoonAlert: string;
@@ -30,20 +30,20 @@ export interface Translations {
     5: { big: string; description: string };
     6: { big: string; description: string };
   };
-  error: { big: string; description: string };
-  offline: { big: string; description: string };
+  previousStatus: string;
+  unavailable: { big: string; description: string };
 }
 
 const translations: Record<Locale, Translations> = {
   es: {
     headerTitle: "¿Está abierto el Retiro?",
-    loading: "Cargando...",
-    statusUpdated: "Estado oficial desde las",
-    lastChecked: "Comprobado",
-    yesterday: " de ayer",
-    daysAgo: " hace {n} días",
-    justNow: "ahora",
-    minutesAgo: "hace {n} min",
+    incidentDate: "Fecha de la incidencia",
+    incidentHours: "Horario de la incidencia",
+    closureWithHours: "Cerrado por alerta meteorológica ({hours}).",
+    reopeningMissingObservations: "El Ayuntamiento remite a las observaciones sobre la reapertura, pero no se han facilitado.",
+    reopeningObservations: "Consulta las observaciones del Ayuntamiento sobre la reapertura.",
+    reopeningInspections: "Para reabrir el parque hay que esperar a que finalicen las inspecciones.",
+    lastChecked: "Última comprobación (hora de Madrid)",
     likelyClosedNowAlert: "Alerta activa · Verifica en @MADRID →",
     likelyClosedNowDescription: "Podría estar cerrado por alerta meteorológica activa.",
     warningSoonAlert: "Aviso próximo · Verifica en @MADRID →",
@@ -74,18 +74,21 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
       6: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
     },
-    error: { big: "?", description: "Error obteniendo datos." },
-    offline: { big: "?", description: "Sin conexión." },
+    previousStatus: "Estado anterior",
+    unavailable: {
+      big: "Estado no disponible",
+      description: "No se ha podido comprobar el estado actual del parque.",
+    },
   },
   en: {
     headerTitle: "Is Retiro Open?",
-    loading: "Loading...",
-    statusUpdated: "Official status as of",
-    lastChecked: "Checked",
-    yesterday: " yesterday",
-    daysAgo: " {n} days ago",
-    justNow: "just now",
-    minutesAgo: "{n} min ago",
+    incidentDate: "Incident date",
+    incidentHours: "Incident hours",
+    closureWithHours: "Closed due to weather warning ({hours}).",
+    reopeningMissingObservations: "Madrid refers to observations about reopening, but none were provided.",
+    reopeningObservations: "See Madrid’s observations below for reopening details.",
+    reopeningInspections: "The park cannot reopen until inspections are complete.",
+    lastChecked: "Last successful check (Madrid time)",
     likelyClosedNowAlert: "Active warning · Verify on @MADRID →",
     likelyClosedNowDescription: "It may already be closed due to an active weather warning.",
     warningSoonAlert: "Warning soon · Verify on @MADRID →",
@@ -116,38 +119,13 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CLOSED", description: "Closed due to weather warning." },
       6: { big: "CLOSED", description: "Closed due to weather warning." },
     },
-    error: { big: "?", description: "Error fetching data." },
-    offline: { big: "?", description: "No internet connection." },
+    previousStatus: "Previous status",
+    unavailable: {
+      big: "Status unavailable",
+      description: "We couldn’t verify the current park status.",
+    },
   },
 };
-
-export function detectLocale(): Locale {
-  // SSR check
-  if (typeof window === "undefined") {
-    return "es"; // Default to Spanish for SSR
-  }
-
-  // 1. Check for injected locale (SSG hydration)
-  if (typeof window !== "undefined" && (window as any).__INITIAL_LOCALE__) {
-    return (window as any).__INITIAL_LOCALE__ as Locale;
-  }
-
-  // 2. Check URL parameter
-  const urlParams = new URLSearchParams(window.location.search);
-  const langParam = urlParams.get("lang");
-  if (langParam === "en" || langParam === "es") {
-    return langParam;
-  }
-
-  // 3. Check browser language
-  const browserLang = navigator.language.toLowerCase();
-  if (browserLang.startsWith("es")) {
-    return "es";
-  }
-
-  // 4. Default to Spanish for all other languages
-  return "es";
-}
 
 export function getTranslations(locale: Locale): Translations {
   return translations[locale];

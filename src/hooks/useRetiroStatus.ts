@@ -1,97 +1,120 @@
-import { useRef, useState, useEffect } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useState, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RetiroStatus } from "../types";
-import { fetchRetiroStatus, getMockData } from "../utils/madridApi";
+import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 
-interface UseRetiroStatusResult {
-  data: RetiroStatus | null;
-  loading: boolean;
-  error: string | null;
-  isOffline: boolean;
-  lastChangedAt: string | null;
-  lastCheckedAt: number | null;
-  refetch: UseQueryResult<RetiroStatus, Error>["refetch"];
+const queryKey = ["retiroStatus"];
+
+export interface PageTiming {
+  requestReceivedAt: number;
+  renderedAt: number;
+  /** Browser time when the inline page data was parsed, before hydration. */
+  parsedAt?: number;
 }
 
-/** Fields that indicate a meaningful status change from Madrid. */
-function statusFingerprint(d: RetiroStatus): string {
-  return JSON.stringify([d.code, d.source_updated_at, d.incidents, d.observations, d.predicted_opening]);
-}
-
-/**
- * Custom hook to fetch and manage the status of El Retiro park.
- * Uses TanStack Query for caching, background updates, and offline support.
- *
- * Tracks `lastChangedAt` — the timestamp when we last detected a change in
- * the underlying Madrid data. Initialised from `builtAt` (builds only trigger
- * on data changes) and updated on client-side refetches when the data differs.
- */
-export function useRetiroStatus(
-  initialData: RetiroStatus | null = null,
-  builtAt?: string,
-): UseRetiroStatusResult {
-  const isBrowser = typeof window !== 'undefined';
-  const isOffline = isBrowser && !navigator.onLine;
-
-  const [lastChangedAt, setLastChangedAt] = useState<string | null>(
-    builtAt ?? initialData?.updated_at ?? null,
-  );
-  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(
-    initialData ? Date.now() : null,
-  );
-  const prevFingerprint = useRef<string | null>(
-    initialData ? statusFingerprint(initialData) : null,
-  );
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['retiroStatus'],
-    queryFn: async () => {
-      // Check for mock mode
-      if (isBrowser) {
-        const urlParams = new URLSearchParams(window.location.search);
-        const mockParam = urlParams.get("mock");
-        const codeParam = urlParams.get("code");
-
-        if (mockParam === "true" || codeParam) {
-          const mockCode = codeParam ? parseInt(codeParam, 10) : undefined;
-          await new Promise(resolve => setTimeout(resolve, 500));
-          return getMockData(mockCode);
-        }
-      }
-
-      return fetchRetiroStatus();
+// Server timestamps at the browser's monotonic time origin.
+function elapsedClock(earliest: number, latest: number) {
+  // Some devices pause the monotonic timer during sleep. A wall clock jump
+  // invalidates our upper bound but must never change park hours directly.
+  const wallOrigin = Date.now() - performance.now();
+  return {
+    earliest: () => earliest + performance.now(),
+    latest: () => {
+      const elapsed = performance.now();
+      return Date.now() - elapsed > wallOrigin + 1000 ? Infinity : latest + elapsed;
     },
-    initialData: initialData || undefined,
-    initialDataUpdatedAt: initialData?.updated_at ? new Date(initialData.updated_at).getTime() : undefined,
-    // If the data is older than 60s, it will be considered stale immediately and refetch in background
-    staleTime: 60 * 1000,
-    refetchInterval: 60 * 1000, // Refetch every minute
+  };
+}
+
+function serverTimeBounds(timing?: PageTiming) {
+  if (!timing || typeof window === "undefined") return { earliest: Date.now, latest: Date.now };
+  const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const sent = navigation?.requestStart ?? 0;
+  const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
+  // The server received the request after it was sent and rendered the page
+  // before it arrived. Use these bounds until the next verified reading.
+  return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
+}
+
+export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
+  const [serverNow, setServerNow] = useState(() => serverTimeBounds(timing));
+  const client = useQueryClient();
+  const { data, dataUpdatedAt, isError, refetch } = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchRetiroStatus({
+      clock: {
+        ...serverNow,
+        advance(earliest, latest) {
+          if (signal.aborted || !timing) return;
+          const previousUpper = serverNow.latest();
+          const previousLower = serverNow.earliest();
+          if (earliest <= previousLower && Number.isFinite(previousUpper)) return;
+
+          // Recover after sleep without letting an older cached reply rewind time.
+          const elapsed = performance.now();
+          const lower = Math.max(earliest, previousLower);
+          const upper = Number.isFinite(previousUpper) && previousUpper >= lower
+            ? Math.min(latest, previousUpper) : latest;
+          setServerNow(elapsedClock(lower - elapsed, Math.max(lower, upper) - elapsed));
+        },
+      },
+    }),
+    retry: false,
+    initialData: initialData ?? undefined,
+    initialDataUpdatedAt: initialData
+      ? Date.now() - (serverNow.latest() - Date.parse(initialData.updated_at))
+      : undefined,
+    staleTime: STATUS_MAX_AGE_MS,
+    refetchInterval: STATUS_MAX_AGE_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
-  // Detect data changes across refetches and update lastChangedAt + lastCheckedAt
+  // Keep the earlier answer historical until a reconnect check settles, even
+  // if the disconnection lasted less than a minute. Hydrate from SSR first.
+  const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {
-    if (!data) return;
-    setLastCheckedAt(Date.now());
-    const fp = statusFingerprint(data);
-    if (prevFingerprint.current === null) {
-      // First fetch (no initial data) — seed fingerprint and ensure lastChangedAt is set
-      prevFingerprint.current = fp;
-      setLastChangedAt((current) => current ?? data.updated_at);
-      return;
-    }
-    if (fp !== prevFingerprint.current) {
-      setLastChangedAt(new Date().toISOString());
-    }
-    prevFingerprint.current = fp;
-  }, [data]);
+    const offline = () => {
+      setDisconnected(true);
+      // Discard any outstanding check, including an initial load with no data.
+      // Otherwise reconnect can join that request and restore an old answer.
+      void client.cancelQueries({ queryKey });
+    };
+    const online = async () => {
+      await refetch({ cancelRefetch: false });
+      setDisconnected(!navigator.onLine);
+    };
+    if (!navigator.onLine) offline();
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+    };
+  }, [client, refetch]);
 
+  // A CDN hit may already be nearly a minute old when the poll succeeds.
+  // Check its original timestamp on tab switches and window focus.
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.hidden || !navigator.onLine) return;
+      const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
+      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
+        void refetch({ cancelRefetch: false });
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [data, dataUpdatedAt, isError, refetch, serverNow]);
+
+  const unavailable = disconnected || isError;
   return {
-    data: data || null,
-    loading: isLoading,
-    error: error instanceof Error ? error.message : (error ? String(error) : null),
-    isOffline,
-    lastChangedAt,
-    lastCheckedAt,
-    refetch
+    now: serverNow.earliest,
+    data: unavailable ? null : data ?? null,
+    previous: unavailable ? data ?? null : null,
   };
 }

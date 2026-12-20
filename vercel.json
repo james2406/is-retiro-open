@@ -1,25 +1,20 @@
 {
   "buildCommand": "npm run build",
   "framework": "vite",
-  "headers": [
+  "regions": ["cdg1"],
+  "redirects": [
     {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=60"
-        }
-      ]
+      "source": "/en/",
+      "destination": "/en",
+      "permanent": true
     },
     {
       "source": "/status.json",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=0, s-maxage=0, must-revalidate"
-        }
-      ]
-    },
+      "destination": "/api/status",
+      "permanent": true
+    }
+  ],
+  "headers": [
     {
       "source": "/ads/(.*)",
       "headers": [
@@ -37,6 +32,21 @@
           "value": "public, max-age=31536000, immutable"
         }
       ]
+    }
+  ],
+  "functions": {
+    "api/*.mjs": {
+      "includeFiles": "dist-ssr/page.cjs"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/api/es"
+    },
+    {
+      "source": "/en",
+      "destination": "/api/en"
     }
   ]
 }

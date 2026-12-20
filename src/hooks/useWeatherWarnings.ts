@@ -85,7 +85,7 @@ export function useWeatherWarnings(): WeatherWarningSignal {
     queryFn: async () => {
       let querySuffix = "";
 
-      if (isBrowser) {
+      if (isBrowser && (import.meta.env.DEV || import.meta.env.VITE_VERCEL_ENV === "preview")) {
         // In mock mode, synthesize warnings client-side so behavior is testable
         // even when local dev doesn't expose /api routes.
         const urlParams = new URLSearchParams(window.location.search);

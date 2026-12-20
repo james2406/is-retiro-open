@@ -10,11 +10,12 @@ export interface RetiroStatus {
   message: string;
   incidents: string | null;
   observations: string | null;
+  /** ISO instant of the last successful check against Madrid. */
   updated_at: string;
-  /** Date when Madrid last updated the alert (format: "DD/MM/YYYY" from FECHA_INCIDENCIA) */
+  /** Incident date(s) from FECHA_INCIDENCIA. The legacy field name is kept for API consumers. */
   source_updated_at: string | null;
-  /** Predicted reopening time when park is closed (format: "HH:MM" from PREVISION_APERTURA) */
-  predicted_opening: string | null;
+  /** PREVISION_APERTURA: 1 awaits inspections, 2 refers to observations. */
+  reopening_guidance?: 1 | 2;
 }
 
 export interface WeatherWarningSignal {
@@ -30,23 +31,26 @@ export interface WeatherWarningSignal {
 export interface StatusTheme {
   bgColor: string;
   textColor: string;
+  detailColor: string;
 }
 
 export const STATUS_THEMES: Record<StatusCode, StatusTheme> = {
-  1: { bgColor: "#2ECC71", textColor: "#FFFFFF" },
-  2: { bgColor: "#3498DB", textColor: "#FFFFFF" },
-  3: { bgColor: "#F1C40F", textColor: "#000000" },
-  4: { bgColor: "#E67E22", textColor: "#FFFFFF" },
-  5: { bgColor: "#C0392B", textColor: "#FFFFFF" },
-  6: { bgColor: "#C0392B", textColor: "#FFFFFF" },
+  1: { bgColor: "#2ECC71", textColor: "#FFFFFF", detailColor: "#111111" },
+  2: { bgColor: "#3498DB", textColor: "#FFFFFF", detailColor: "#111111" },
+  3: { bgColor: "#F1C40F", textColor: "#000000", detailColor: "#111111" },
+  4: { bgColor: "#E67E22", textColor: "#FFFFFF", detailColor: "#111111" },
+  5: { bgColor: "#C0392B", textColor: "#FFFFFF", detailColor: "#FFFFFF" },
+  6: { bgColor: "#C0392B", textColor: "#FFFFFF", detailColor: "#FFFFFF" },
 };
 
 export const ERROR_THEME: StatusTheme = {
   bgColor: "#7F8C8D",
   textColor: "#FFFFFF",
+  detailColor: "#111111",
 };
 
 export const NIGHT_THEME: StatusTheme = {
   bgColor: "#1B2A4A",
   textColor: "#FFFFFF",
+  detailColor: "#FFFFFF",
 };
