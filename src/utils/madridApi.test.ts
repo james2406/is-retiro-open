@@ -303,6 +303,23 @@ test("the confirmation waits out the final cache second on the same key", async 
   assert.deepEqual(requests, ["/api/status", "/api/status"]);
 });
 
+test("sleep during a poll requires a new check before correcting the schedule", async t => {
+  const checkedAt = Date.parse(cachedReading.updated_at);
+  t.mock.timers.enable({ apis: ["Date"], now: checkedAt + 58_000 });
+  t.mock.method(performance, "now", () => 0);
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++requests === 1) {
+      t.mock.timers.tick(3500);
+      return Response.json(cachedReading, { headers: { Age: "58" } });
+    }
+    return Response.json({ ...cachedReading, updated_at: new Date().toISOString() });
+  });
+  const clock = { earliest: () => checkedAt + 58_000, latest: () => Infinity };
+  assert.equal((await fetchRetiroStatus({ clock })).updated_at, "2026-08-14T10:01:01.500Z");
+  assert.equal(requests, 2);
+});
+
 test("a cached reading can expire while its response body downloads", async t => {
   let elapsed = 0;
   t.mock.method(performance, "now", () => elapsed);

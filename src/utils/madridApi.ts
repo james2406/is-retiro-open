@@ -47,6 +47,7 @@ function simulationQuery(search?: string) {
 }
 
 async function readStatus(url: string, init: RequestInit) {
+  const wallStart = Date.now();
   const sentAt = performance.now();
   const response = await fetch(url, init);
   if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
@@ -64,14 +65,16 @@ async function readStatus(url: string, init: RequestInit) {
     Number.isFinite(age) ? age * 1000 : 0,
   );
   const finishedAt = performance.now();
+  const elapsed = finishedAt - sentAt;
   // The download is definitely part of the age. Time spent waiting for
   // headers might instead have been spent on the way to the CDN.
   return {
     data,
     checkedAt,
+    paused: Date.now() - wallStart > elapsed + 1000,
     minAge: ageAtHeaders + (finishedAt - headersAt),
     // Date and Age only report whole seconds.
-    maxAge: ageAtHeaders + 1000 + (finishedAt - sentAt),
+    maxAge: ageAtHeaders + 1000 + elapsed,
   };
 }
 
@@ -87,9 +90,11 @@ export async function fetchRetiroStatus({
   // If transit could have taken the reply past expiry, confirm once on
   // the same cache key within the original timeout. Never retry a known error.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { data, checkedAt, minAge, maxAge } = await readStatus(url, init);
+    const { data, checkedAt, minAge, maxAge, paused } = await readStatus(url, init);
     const earliestAge = (clock?.earliest() ?? Date.now()) - checkedAt;
     if (Math.max(earliestAge, minAge) > STATUS_MAX_AGE_MS) break;
+    // A suspended timer cannot bound this request or recalibrate the page.
+    if (clock && paused) continue;
     // Server rendering has a local clock. A browser can rule out expiry
     // only when its upper estimate also agrees with the response headers.
     const latestAge = (clock?.latest() ?? Date.now()) - checkedAt;
