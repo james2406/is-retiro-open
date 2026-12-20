@@ -10,11 +10,12 @@ export interface RetiroStatus {
   message: string;
   incidents: string | null;
   observations: string | null;
+  /** ISO instant of the last successful check against Madrid. */
   updated_at: string;
-  /** Date when Madrid last updated the alert (format: "DD/MM/YYYY" from FECHA_INCIDENCIA) */
+  /** Incident date(s) from FECHA_INCIDENCIA. The legacy field name is kept for API consumers. */
   source_updated_at: string | null;
-  /** Predicted reopening time when park is closed (format: "HH:MM" from PREVISION_APERTURA) */
-  predicted_opening: string | null;
+  /** PREVISION_APERTURA: 1 awaits inspections, 2 refers to observations. */
+  reopening_guidance?: 1 | 2;
 }
 
 export interface WeatherWarningSignal {

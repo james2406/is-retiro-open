@@ -1,4 +1,3 @@
-import { useState, useEffect } from "react";
 import { Info, AlertTriangle, Clock } from "lucide-react";
 import type {
   RetiroStatus,
@@ -23,81 +22,18 @@ interface StatusCardProps {
   isOffline: boolean;
   weatherWarnings: WeatherWarningSignal;
   parkHours: ParkHoursInfo;
-  lastChangedAt: string | null;
-  lastCheckedAt: number | null;
   t: Translations;
 }
 
-/**
- * Returns a relative time label that ticks every 15s.
- */
-function useRelativeTime(
-  timestamp: number | null,
-  translations: { justNow: string; minutesAgo: string },
-): string | null {
-  const [now, setNow] = useState(Date.now);
-
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(id);
-  }, []);
-
-  if (timestamp === null) return null;
-  const diffSec = Math.floor((now - timestamp) / 1000);
-  if (diffSec < 60) return translations.justNow;
-  const mins = Math.floor(diffSec / 60);
-  return translations.minutesAgo.replace("{n}", String(mins));
-}
-
-/**
- * Formats an ISO timestamp as "HH:MM" in the Europe/Madrid timezone.
- */
-function formatTimeInMadrid(isoString: string | undefined): string | null {
-  if (!isoString) return null;
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return null;
-
-  return date.toLocaleTimeString("es-ES", {
-    timeZone: "Europe/Madrid",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-/**
- * Formats an ISO timestamp as either HH:MM (if today in Madrid) or a relative
- * string ("yesterday", "N days ago") if older.
- */
-function formatLastChanged(
-  isoString: string | null,
-  translations: { yesterday: string; daysAgo: string },
-): string | null {
-  if (!isoString) return null;
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return null;
-
-  // Get today's date in Madrid timezone
-  const now = new Date();
-  const madridToday = now.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
-  const changedDay = date.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
-
-  if (changedDay === madridToday) {
-    return formatTimeInMadrid(isoString);
-  }
-
-  // Use Date.UTC to avoid local-timezone parsing shifting the day
-  const todayParts = madridToday.split("-");
-  const changedParts = changedDay.split("-");
-  const todayUtc = Date.UTC(parseInt(todayParts[0]), parseInt(todayParts[1]) - 1, parseInt(todayParts[2]));
-  const changedUtc = Date.UTC(parseInt(changedParts[0]), parseInt(changedParts[1]) - 1, parseInt(changedParts[2]));
-  const diffDays = Math.floor((todayUtc - changedUtc) / 86400000);
-
-  const time = formatTimeInMadrid(isoString) ?? "";
-  if (diffDays === 1) return time + translations.yesterday;
-  if (diffDays > 1) return time + translations.daysAgo.replace("{n}", String(diffDays));
-  return null;
-}
+const checkTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Madrid",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 
 export function StatusCard({
   data,
@@ -106,15 +42,12 @@ export function StatusCard({
   isOffline,
   weatherWarnings,
   parkHours,
-  lastChangedAt,
-  lastCheckedAt,
   t,
 }: StatusCardProps) {
-  const lastCheckedLabel = useRelativeTime(lastCheckedAt, t);
   let theme: StatusTheme;
   let bigText: string;
   let description: string;
-  let showObservations = false;
+  const observations = data?.observations?.trim();
   let advisoryState: ClosureAdvisoryState = "none";
   const isSpanish = t.headerTitle.startsWith("¿");
 
@@ -141,7 +74,7 @@ export function StatusCard({
         theme = NIGHT_THEME;
         bigText = t.status[5].big; // "CERRADO" / "CLOSED"
         description = t.parkHoursClosedForNight;
-        // Suppress weather advisories and observations — park is physically closed
+        // Suppress weather advisories — park is physically closed
         advisoryState = "none";
       } else {
         bigText = t.status[code].big;
@@ -176,9 +109,6 @@ export function StatusCard({
             description = t.status[code].description;
           }
         }
-
-        // Madrid observations are published in Spanish; avoid mixed-language blocks in English UI.
-        showObservations = isSpanish && !!data.observations && data.code === 2;
       }
     } else {
       // Fallback for safety (should be covered by loading/error blocks)
@@ -209,19 +139,6 @@ export function StatusCard({
   const parkHoursRegularText = t.parkHoursRegular
     .replace("{open}", parkHours.openTime)
     .replace("{close}", parkHours.closeTime);
-
-  function formatPredictedOpening(time: string): string {
-    if (isSpanish) {
-      const article = parseInt(time.split(":")[0], 10) === 1 ? "a la" : "a las";
-      return `Previsión de apertura ${article} ${time}`;
-    }
-    return `Expected to open at ${time}`;
-  }
-
-  const predictedOpeningPillText =
-    data && data.code >= 5 && data.predicted_opening
-      ? formatPredictedOpening(data.predicted_opening)
-      : null;
 
   return (
     <main
@@ -269,11 +186,26 @@ export function StatusCard({
               </p>
             )}
 
-            {/* Observations (Code 2) */}
-            {showObservations && data?.observations && (
+            {data?.source_updated_at && (
+              <p>{t.incidentDate} · {data.source_updated_at}</p>
+            )}
+            {data?.incidents && data.code <= 4 && (
+              <p>{t.incidentHours} · {formatIncidentHours(data.incidents)}</p>
+            )}
+
+            {data?.reopening_guidance === 1 && (
+              <p className="text-lg font-medium">{t.reopeningInspections}</p>
+            )}
+
+            {data?.reopening_guidance === 2 && (
+              <p className="text-lg font-medium">
+                {observations ? t.reopeningObservations : t.reopeningMissingObservations}
+              </p>
+            )}
+            {observations && (
               <div className="mt-2 flex items-start gap-2 bg-white/10 rounded-lg p-4">
-                <Info className="w-5 h-5 shrink-0 mt-0.5" />
-                <p className="text-left">{data.observations}</p>
+                <Info className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="text-left whitespace-pre-line" lang="es">{observations}</p>
               </div>
             )}
           </div>
@@ -316,17 +248,6 @@ export function StatusCard({
             </div>
           )}
 
-          {/* Predicted opening pill - only when park is weather-closed (codes 5-6) */}
-          {predictedOpeningPillText && (
-            <div
-              className="mt-4 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4"
-              style={{ color: theme.textColor }}
-            >
-              <Clock className="w-6 h-6 shrink-0" />
-              <span className="text-lg font-medium">{predictedOpeningPillText}</span>
-            </div>
-          )}
-
           {/* Context note when active warning may predate official park feed updates */}
           {data && advisoryState === "likely_closed_now" && data.code <= 4 && (
             <p className="mt-3 text-sm opacity-80" style={{ color: theme.textColor }}>
@@ -340,10 +261,7 @@ export function StatusCard({
               className="mt-4 text-sm opacity-80"
               style={{ color: theme.textColor }}
             >
-              {t.statusUpdated} {formatLastChanged(lastChangedAt, t) ?? "—"}
-              {lastCheckedLabel && (
-                <> · {t.lastChecked} {lastCheckedLabel}</>
-              )}
+              {t.lastChecked} · <time dateTime={data.updated_at}>{checkTime.format(new Date(data.updated_at))}</time>
             </p>
           )}
         </div>

@@ -10,14 +10,15 @@ interface StatusRequest {
 function isReading(value: unknown): value is RetiroStatus {
   if (!value || typeof value !== "object") return false;
   const reading = value as Partial<RetiroStatus>;
-  const { code, updated_at } = reading;
+  const { code, updated_at, reopening_guidance } = reading;
   if (typeof code !== "number" || !Number.isInteger(code) || code < 1 || code > 6) return false;
   return reading.status === (code >= 5 ? "closed" : code === 4 ? "restricted" : "open") &&
     typeof reading.message === "string" &&
     typeof updated_at === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(updated_at) &&
     Number.isFinite(Date.parse(updated_at)) &&
-    [reading.incidents, reading.observations, reading.source_updated_at, reading.predicted_opening]
+    (reopening_guidance === undefined || reopening_guidance === 1 || reopening_guidance === 2) &&
+    [reading.incidents, reading.observations, reading.source_updated_at]
       .every(field => field === null || typeof field === "string");
 }
 

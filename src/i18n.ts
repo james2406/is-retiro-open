@@ -3,12 +3,12 @@ export type Locale = "es" | "en";
 export interface Translations {
   headerTitle: string;
   loading: string;
-  statusUpdated: string;
+  incidentDate: string;
+  incidentHours: string;
+  reopeningMissingObservations: string;
+  reopeningObservations: string;
+  reopeningInspections: string;
   lastChecked: string;
-  yesterday: string;
-  daysAgo: string;
-  justNow: string;
-  minutesAgo: string;
   likelyClosedNowAlert: string;
   likelyClosedNowDescription: string;
   warningSoonAlert: string;
@@ -38,12 +38,12 @@ const translations: Record<Locale, Translations> = {
   es: {
     headerTitle: "¿Está abierto el Retiro?",
     loading: "Cargando...",
-    statusUpdated: "Estado oficial desde las",
-    lastChecked: "Comprobado",
-    yesterday: " de ayer",
-    daysAgo: " hace {n} días",
-    justNow: "ahora",
-    minutesAgo: "hace {n} min",
+    incidentDate: "Fecha de la incidencia",
+    incidentHours: "Horario de la incidencia",
+    reopeningMissingObservations: "El Ayuntamiento remite a las observaciones sobre la reapertura, pero no se han facilitado.",
+    reopeningObservations: "Consulta las observaciones del Ayuntamiento sobre la reapertura.",
+    reopeningInspections: "Para reabrir el parque hay que esperar a que finalicen las inspecciones.",
+    lastChecked: "Última comprobación (hora de Madrid)",
     likelyClosedNowAlert: "Alerta activa · Verifica en @MADRID →",
     likelyClosedNowDescription: "Podría estar cerrado por alerta meteorológica activa.",
     warningSoonAlert: "Aviso próximo · Verifica en @MADRID →",
@@ -80,12 +80,12 @@ const translations: Record<Locale, Translations> = {
   en: {
     headerTitle: "Is Retiro Open?",
     loading: "Loading...",
-    statusUpdated: "Official status as of",
-    lastChecked: "Checked",
-    yesterday: " yesterday",
-    daysAgo: " {n} days ago",
-    justNow: "just now",
-    minutesAgo: "{n} min ago",
+    incidentDate: "Incident date",
+    incidentHours: "Incident hours",
+    reopeningMissingObservations: "Madrid refers to observations about reopening, but none were provided.",
+    reopeningObservations: "See Madrid’s observations below for reopening details.",
+    reopeningInspections: "The park cannot reopen until inspections are complete.",
+    lastChecked: "Last successful check (Madrid time)",
     likelyClosedNowAlert: "Active warning · Verify on @MADRID →",
     likelyClosedNowDescription: "It may already be closed due to an active weather warning.",
     warningSoonAlert: "Warning soon · Verify on @MADRID →",
