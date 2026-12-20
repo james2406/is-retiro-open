@@ -61,7 +61,9 @@ graph LR
   age. A delay before the headers arrive can occur on either leg of the
   request. If the reply could have expired in transit and the browser cannot
   confirm freshness, it checks the same URL once more within the original
-  ten-second deadline. A second uncertain reply yields status unavailable.
+  ten-second deadline. When a whole-second cache header leaves the final
+  second uncertain, it lets that second elapse before checking again.
+  A second uncertain reply yields status unavailable.
   Known failures and expired readings go straight to the unavailable state.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and

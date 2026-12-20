@@ -2,14 +2,15 @@ import type { RetiroStatus } from "../types.js";
 import { getStatusType } from "./statusType.js";
 
 export const STATUS_MAX_AGE_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 10_000;
 
 interface StatusRequest {
-  /** Earliest possible server time when polling from a hydrated page. */
-  now?: () => number;
-  /** Latest possible server time from the same navigation. */
-  latest?: () => number;
-  /** Advance the page clock only from a successfully validated reply. */
-  onServerTime?: (timestampMs: number) => void;
+  /** Server time bounds at the browser, including any clock recalibration. */
+  clock?: {
+    earliest: () => number;
+    latest: () => number;
+    advance?: (earliest: number, latest: number) => void;
+  };
   /** Server rendering supplies a trusted site origin and optional preview credentials. */
   origin?: string;
   headers?: HeadersInit;
@@ -69,31 +70,39 @@ async function readStatus(url: string, init: RequestInit) {
     data,
     checkedAt,
     minAge: ageAtHeaders + (finishedAt - headersAt),
-    maxAge: ageAtHeaders + (finishedAt - sentAt),
+    // Date and Age only report whole seconds.
+    maxAge: ageAtHeaders + 1000 + (finishedAt - sentAt),
   };
 }
 
 /** Polls and server rendering use the same path, independent of language and page query. */
 export async function fetchRetiroStatus({
-  origin, headers, search, now, latest, onServerTime,
+  origin, headers, search, clock,
 }: StatusRequest = {}): Promise<RetiroStatus> {
   const path = "/api/status" + simulationQuery(search);
   const url = origin ? new URL(path, origin).href : path;
-  const init: RequestInit = { headers, redirect: "error", signal: AbortSignal.timeout(10_000) };
+  const deadline = performance.now() + REQUEST_TIMEOUT_MS;
+  const init: RequestInit = { headers, redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
 
   // If transit could have taken the reply past expiry, confirm once on
   // the same cache key within the original timeout. Never retry a known error.
   for (let attempt = 0; attempt < 2; attempt++) {
     const { data, checkedAt, minAge, maxAge } = await readStatus(url, init);
-    const earliestAge = (now ?? Date.now)() - checkedAt;
+    const earliestAge = (clock?.earliest() ?? Date.now()) - checkedAt;
     if (Math.max(earliestAge, minAge) > STATUS_MAX_AGE_MS) break;
     // Server rendering has a local clock. A browser can rule out expiry
     // only when its upper estimate also agrees with the response headers.
-    const latestAge = (latest?.() ?? Infinity) - checkedAt;
+    const latestAge = (clock?.latest() ?? Date.now()) - checkedAt;
     const confirmedFresh = latestAge >= minAge && latestAge <= STATUS_MAX_AGE_MS;
-    if (!now || maxAge <= STATUS_MAX_AGE_MS || confirmedFresh) {
-      onServerTime?.(checkedAt + minAge);
+    if (!clock || maxAge <= STATUS_MAX_AGE_MS || confirmedFresh) {
+      clock?.advance?.(checkedAt + minAge, checkedAt + maxAge);
       return data;
+    }
+    // Two immediate hits in the final cache second can have the same
+    // ambiguous Age. Allow that second to roll over before confirming.
+    const remaining = Math.ceil(STATUS_MAX_AGE_MS - minAge);
+    if (attempt === 0 && remaining <= 1000 && performance.now() + remaining < deadline) {
+      await new Promise(resolve => setTimeout(resolve, remaining));
     }
   }
   throw new Error("Expired park status response");

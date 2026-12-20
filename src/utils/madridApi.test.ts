@@ -226,20 +226,20 @@ test("browser and server use one status path and preserve the last successful ch
 
 test("response headers can prove expiry even when the browser's time estimate lags", async t => {
   const checkedAt = Date.parse(cachedReading.updated_at);
-  const now = () => checkedAt + 58_500;
+  const clock = { earliest: () => checkedAt + 58_500, latest: () => checkedAt + 59_900 };
   const headers = new Headers({ Date: "Fri, 14 Aug 2026 10:00:00 GMT", Age: "59" });
   t.mock.method(globalThis, "fetch", async () => Response.json(cachedReading, { headers }));
-  assert.deepEqual(await fetchRetiroStatus({ now }), cachedReading);
+  assert.deepEqual(await fetchRetiroStatus({ clock }), cachedReading);
   headers.set("Age", "61");
-  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
   headers.delete("Date");
-  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
   headers.set("Age", "58");
   headers.set("Date", "Fri, 14 Aug 2026 10:00:58 GMT");
-  assert.deepEqual(await fetchRetiroStatus({ now }), cachedReading);
+  assert.deepEqual(await fetchRetiroStatus({ clock }), cachedReading);
   headers.delete("Age");
   headers.set("Date", "Fri, 14 Aug 2026 10:01:01 GMT");
-  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
 });
 
 function mockDelayedCacheHits(t: TestContext, ...delaysMs: number[]) {
@@ -254,7 +254,10 @@ function mockDelayedCacheHits(t: TestContext, ...delaysMs: number[]) {
     elapsed += delay;
     return Response.json(cachedReading, { headers: { Age: "59" } });
   });
-  const clock = (initialAge: number) => () => checkedAt + initialAge + elapsed;
+  const clock = (earliest: number, latest: number) => ({
+    earliest: () => checkedAt + earliest + elapsed,
+    latest: () => checkedAt + latest + elapsed,
+  });
   return { clock, requests };
 }
 
@@ -263,21 +266,40 @@ test("a cached reading can expire before the response headers reach a lagging br
   // The CDN sent the response at 59 seconds. The browser's lower clock
   // estimate lags by three seconds and cannot establish expiry by itself.
   await assert.rejects(fetchRetiroStatus({
-    now: clock(56_000), latest: clock(59_000),
+    clock: clock(56_000, 59_000),
+  }), /Expired park status response/);
+});
+
+test("whole-second Age cannot prove a 59.8-second reading survived 500 ms of transit", async t => {
+  const { clock } = mockDelayedCacheHits(t, 500, 500);
+  await assert.rejects(fetchRetiroStatus({
+    clock: clock(58_000, 59_800),
   }), /Expired park status response/);
 });
 
 test("a slow outbound request does not invalidate a reply known to be fresh", async t => {
   const { clock, requests } = mockDelayedCacheHits(t, 2000);
-  const reading = await fetchRetiroStatus({ now: clock(56_900), latest: clock(57_100) });
+  const reading = await fetchRetiroStatus({ clock: clock(56_900, 57_100) });
   assert.deepEqual(reading, cachedReading);
   assert.deepEqual(requests, ["/api/status"]);
 });
 
-test("an ambiguous near-expiry poll gets one confirmation on the same cache key", async t => {
-  const { clock, requests } = mockDelayedCacheHits(t, 2000, 100);
-  const reading = await fetchRetiroStatus({ now: clock(56_900), latest: clock(59_000) });
-  assert.deepEqual(reading, cachedReading);
+test("the confirmation waits out the final cache second on the same key", async t => {
+  const checkedAt = Date.parse(cachedReading.updated_at);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: checkedAt + 59_000 });
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    if (Date.now() < checkedAt + 60_000) {
+      return Response.json(cachedReading, { headers: { Age: "59" } });
+    }
+    const refreshed = { ...cachedReading, updated_at: new Date().toISOString() };
+    return Response.json(refreshed, { headers: { Age: "0" } });
+  });
+  const clock = { earliest: Date.now, latest: () => Date.now() + 2000 };
+  const poll = fetchRetiroStatus({ clock });
+  setImmediate(() => t.mock.timers.tick(1000));
+  assert.equal((await poll).updated_at, "2026-08-14T10:01:00.000Z");
   assert.deepEqual(requests, ["/api/status", "/api/status"]);
 });
 
@@ -292,8 +314,11 @@ test("a cached reading can expire while its response body downloads", async t =>
     },
   }, { highWaterMark: 0 });
   t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { Age: "59" } }));
-  const now = () => Date.parse(cachedReading.updated_at) + 56_000 + elapsed;
-  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  const clock = {
+    earliest: () => Date.parse(cachedReading.updated_at) + 56_000 + elapsed,
+    latest: () => Date.parse(cachedReading.updated_at) + 59_000 + elapsed,
+  };
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
 });
 
 test("failed and malformed API replies cannot become a successful poll", async (t) => {

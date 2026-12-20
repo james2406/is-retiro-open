@@ -334,18 +334,23 @@ test("a reading that expires while scripts load is rechecked on hydration", asyn
   assert.equal(checks, 2);
 });
 
-test("a slow or manually changed device clock cannot reopen El Retiro after winter closing", async t => {
-  process.env.VERCEL_ENV = "production";
-  const now = Date.parse("2026-01-15T21:01:00Z");
+async function schedulePage(t, { now, device = now, preview = false }) {
+  process.env.VERCEL_ENV = preview ? "preview" : "production";
+  if (preview) process.env.VERCEL_URL = "fixture.vercel.app";
   t.mock.timers.enable({ apis: ["Date"], now });
   const origin = await serve(t, async () => Response.json(reading(3)));
-  const page = await openPage(t, { now: now - 300_000 });
+  const page = await openPage(t, { now: device });
   await stubFailedWeather(page);
+  return { origin, page, status: page.getByRole("status") };
+}
+
+test("a slow or manually changed device clock cannot reopen El Retiro after winter closing", async t => {
+  const now = Date.parse("2026-01-15T21:01:00Z");
+  const { origin, page, status } = await schedulePage(t, { now, device: now - 300_000 });
   await page.route("**/api/status", route => route.fulfill({ json: reading(3) }));
   const response = await page.goto(origin + "/en");
   assert.ok((await response.text()).includes(">CLOSED</h1>"));
   await page.locator("iframe").waitFor({ state: "attached" });
-  const status = page.getByRole("status");
   assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
   assert.match(await status.innerText(), /Night hours/);
 
@@ -356,15 +361,12 @@ test("a slow or manually changed device clock cannot reopen El Retiro after wint
 });
 
 test("a fast device waits for Madrid opening during hydration and winter closing in an active tab", async t => {
-  process.env.VERCEL_ENV = "production";
   const opening = Date.parse("2026-01-15T05:00:00Z");
   const closing = Date.parse("2026-01-15T21:00:00Z");
-  t.mock.timers.enable({ apis: ["Date"], now: opening - 1000 });
-  const origin = await serve(t, async () => Response.json(reading(3)));
-  const page = await openPage(t, { now: opening - 1000 + 300_000 });
-  await stubFailedWeather(page);
+  const { origin, page, status } = await schedulePage(t, {
+    now: opening - 1000, device: opening - 1000 + 300_000,
+  });
   const release = await holdScripts(page);
-  const status = page.getByRole("status");
   await page.goto(origin + "/en", { waitUntil: "commit" });
   await status.getByText("Night hours").waitFor();
   t.mock.timers.tick(2_000);
@@ -382,20 +384,15 @@ test("a fast device waits for Madrid opening during hydration and winter closing
 });
 
 test("a cached response after sleep restores the Madrid schedule across the change to winter hours", async t => {
-  process.env.VERCEL_ENV = "production";
   const now = Date.parse("2026-09-30T21:59:40Z");
-  t.mock.timers.enable({ apis: ["Date"], now });
-  const origin = await serve(t, async () => Response.json(reading(3)));
   const device = now - 300_000;
-  const page = await openPage(t, { now: device });
-  await stubFailedWeather(page);
+  const { origin, page, status } = await schedulePage(t, { now, device });
   await page.route("**/api/status", route => route.fulfill({
     headers: { Date: new Date().toUTCString() },
     json: { ...reading(3), updated_at: "2026-09-30T21:59:50Z" },
   }));
   await page.goto(origin + "/en");
   await page.locator("iframe").waitFor({ state: "attached" });
-  const status = page.getByRole("status");
   assert.match(await status.innerText(), /Closes at 00:00/);
 
   // Some devices pause performance.now() throughout sleep.
@@ -409,17 +406,47 @@ test("a cached response after sleep restores the Madrid schedule across the chan
   assert.match(await status.innerText(), /06:00 – 22:00/);
 });
 
-test("preview night hours stay fixed during hydration and polling in daytime", async t => {
-  process.env.VERCEL_ENV = "preview";
-  process.env.VERCEL_URL = "fixture.vercel.app";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const origin = await serve(t, async () => Response.json(reading(3)));
+test("a poll after sleep cannot use the paused clock to certify a delayed cache hit", async t => {
+  const cached = setupProductionReading(t, 57_000);
+  const origin = await serve(t, async () => Response.json(cached));
   const page = await openPage(t);
   await stubFailedWeather(page);
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  let checks = 0;
+  await page.route("**/api/status", async route => {
+    if (++checks === 1) {
+      await delay;
+      return route.fulfill({ json: cached, headers: { Age: "59" } });
+    }
+    return route.fulfill({ json: reading(6), headers: { Age: "0" } });
+  });
+  await page.goto(origin + "/en");
+  await page.locator("iframe").waitFor({ state: "attached" });
+  t.mock.timers.tick(2_000);
+  await page.clock.setSystemTime(daytime + 2_000);
+  const poll = page.waitForRequest("**/api/status");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await poll;
+  t.mock.timers.tick(2_000);
+  await page.clock.runFor(2_000);
+  const confirmed = page.waitForResponse(r => r.url().endsWith("/api/status") && r.headers().age === "0");
+  const first = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  release();
+  await first;
+  t.mock.timers.tick(1000);
+  await page.clock.runFor(1000);
+  await confirmed;
+  await page.clock.runFor(100);
+  assert.equal(await page.getByRole("status").getByRole("heading").innerText(), "CLOSED");
+  assert.equal(checks, 2);
+});
+
+test("preview night hours stay fixed during hydration and polling in daytime", async t => {
+  const { origin, page, status } = await schedulePage(t, { now: daytime, preview: true });
   await page.route("**/api/status", route => route.fulfill({ json: reading(3) }));
   await page.goto(origin + "/en?time=night");
   await page.locator("iframe").waitFor({ state: "attached" });
-  const status = page.getByRole("status");
   assert.match(await status.innerText(), /Night hours/);
   await advanceToNextPoll(t, page);
   assert.match(await status.innerText(), /Night hours/);

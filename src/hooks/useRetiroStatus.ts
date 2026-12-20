@@ -14,9 +14,15 @@ export interface PageTiming {
 
 // Server timestamps at the browser's monotonic time origin.
 function elapsedClock(earliest: number, latest: number) {
+  // Some devices pause the monotonic timer during sleep. A wall clock jump
+  // invalidates our upper bound but must never change park hours directly.
+  const wallOrigin = Date.now() - performance.now();
   return {
     earliest: () => earliest + performance.now(),
-    latest: () => latest + performance.now(),
+    latest: () => {
+      const elapsed = performance.now();
+      return Date.now() - elapsed > wallOrigin + 1000 ? Infinity : latest + elapsed;
+    },
   };
 }
 
@@ -26,7 +32,7 @@ function serverTimeBounds(timing?: PageTiming) {
   const sent = navigation?.requestStart ?? 0;
   const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
   // The server received the request after it was sent and rendered the page
-  // before it arrived. Recheck on possible expiry, reject only on known expiry.
+  // before it arrived. Use these bounds until the next verified reading.
   return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
 }
 
@@ -36,14 +42,21 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchRetiroStatus({
-      now: serverNow.earliest,
-      latest: serverNow.latest,
-      onServerTime(time) {
-        // A successful check can recover time lost while the device slept.
-        // A cached response must never move the schedule backwards.
-        if (signal.aborted || !timing || time <= serverNow.earliest()) return;
-        const origin = time - performance.now();
-        setServerNow(elapsedClock(origin, Math.max(origin, serverNow.latest() - performance.now())));
+      clock: {
+        ...serverNow,
+        advance(earliest, latest) {
+          if (signal.aborted || !timing) return;
+          const previousUpper = serverNow.latest();
+          const previousLower = serverNow.earliest();
+          if (earliest <= previousLower && Number.isFinite(previousUpper)) return;
+
+          // Recover after sleep without letting an older cached reply rewind time.
+          const elapsed = performance.now();
+          const lower = Math.max(earliest, previousLower);
+          const upper = Number.isFinite(previousUpper) && previousUpper >= lower
+            ? Math.min(latest, previousUpper) : latest;
+          setServerNow(elapsedClock(lower - elapsed, Math.max(lower, upper) - elapsed));
+        },
       },
     }),
     retry: false,
@@ -83,14 +96,10 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
   // A CDN hit may already be nearly a minute old when the poll succeeds.
   // Check its original timestamp on tab switches and window focus.
   useEffect(() => {
-    const wallOrigin = Date.now() - performance.now();
     const onFocus = () => {
       if (document.hidden || !navigator.onLine) return;
-      // Even a short sleep can cross closing time. A wall clock jump is
-      // grounds to check the server, never to change the schedule directly.
-      const paused = Date.now() - performance.now() > wallOrigin + 1000;
       const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
-      if (isError || !data || paused || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
+      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
         void refetch({ cancelRefetch: false });
       }
     };
