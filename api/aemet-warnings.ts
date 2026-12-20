@@ -440,6 +440,7 @@ async function fetchWithTimeout(
  * Fetches weather warnings for Madrid and returns a predictive signal object.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader("Cache-Control", "no-store");
   // Set CORS headers
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -453,7 +454,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const mock = firstQueryValue(req.query.mock);
   const warning = firstQueryValue(req.query.warning);
   const warningScenario = firstQueryValue(req.query.warningScenario);
-  if (mock === "true") {
+  const env = process.env.VERCEL_ENV ?? process.env.NODE_ENV;
+  if ((env === "development" || env === "preview") && mock === "true") {
     const now = new Date();
     let scenario: "none" | "active" | "soon" | "later" = "none";
 

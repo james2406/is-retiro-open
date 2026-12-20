@@ -5,7 +5,6 @@ import { useWeatherWarnings } from "./hooks/useWeatherWarnings";
 import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
 import { SuruAd } from "./components/SuruAd";
-import { STATUS_THEMES, ERROR_THEME, NIGHT_THEME } from "./types";
 import { getTranslations } from "./i18n";
 import type { RetiroStatus } from "./types";
 import type { Locale } from "./i18n";
@@ -17,12 +16,6 @@ export interface AppProps {
   locale: Locale;
   initialHours: ParkHoursInfo;
   fixedHours?: boolean;
-}
-
-export function pageTheme(data: RetiroStatus | null, hours: ParkHoursInfo) {
-  if (!data) return ERROR_THEME;
-  if (hours.state === "closed_for_night" && data.code <= 4) return NIGHT_THEME;
-  return STATUS_THEMES[resolvePrimaryStatus(data.code).themeCode];
 }
 
 function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
@@ -53,7 +46,7 @@ function App({ initialData, locale, initialHours, fixedHours }: AppProps) {
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours(initialHours, fixedHours);
   const t = getTranslations(locale);
-  const theme = pageTheme(data, parkHours);
+  const { theme } = resolvePrimaryStatus(data?.code, parkHours.state);
 
   // Update theme-color meta tag for mobile browsers
   useEffect(() => {

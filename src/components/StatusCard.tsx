@@ -1,11 +1,8 @@
 import { Info, AlertTriangle, Clock } from "lucide-react";
 import type {
   RetiroStatus,
-  StatusCode,
-  StatusTheme,
   WeatherWarningSignal,
 } from "../types";
-import { STATUS_THEMES, ERROR_THEME, NIGHT_THEME } from "../types";
 import type { Translations } from "../i18n";
 import {
   resolveClosureAdvisory,
@@ -44,7 +41,7 @@ export function StatusCard({
   parkHours,
   t,
 }: StatusCardProps) {
-  let theme: StatusTheme;
+  const { theme, mode } = resolvePrimaryStatus(data?.code, parkHours.state);
   let bigText: string;
   let description: string;
   const observations = data?.observations?.trim();
@@ -52,26 +49,21 @@ export function StatusCard({
   const isSpanish = t.headerTitle.startsWith("¿");
 
   if (isOffline && !data) { // Only show offline error if we have NO data
-    theme = ERROR_THEME;
     bigText = t.offline.big;
     description = t.offline.description;
   } else if (error && !data) { // Only show error if we have NO data
-    theme = ERROR_THEME;
     bigText = t.error.big;
     description = t.error.description;
   } else {
     // We have data, show it (even if technically offline/error in background)
     // Fallback if data is null (shouldn't happen here due to logic, but for TS)
     if (data) {
-      const code = data.code as StatusCode;
+      const code = data.code;
       const advisory = resolveClosureAdvisory(code, weatherWarnings);
       advisoryState = advisory.state;
-      const primaryStatus = resolvePrimaryStatus(code);
-      theme = STATUS_THEMES[primaryStatus.themeCode] || STATUS_THEMES[1];
 
       // Nighttime override: codes 1-4 show as closed with navy theme
-      if (parkHours.state === "closed_for_night" && code <= 4) {
-        theme = NIGHT_THEME;
+      if (mode === "night") {
         bigText = t.status[5].big; // "CERRADO" / "CLOSED"
         description = t.parkHoursClosedForNight;
         // Suppress weather advisories — park is physically closed
@@ -104,8 +96,7 @@ export function StatusCard({
       }
     } else {
       // Fallback for safety (should be covered by loading/error blocks)
-      theme = ERROR_THEME;
-      bigText = "";
+        bigText = "";
       description = "";
     }
   }

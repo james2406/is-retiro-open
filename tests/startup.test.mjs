@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
+import { chromium } from "playwright";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
 const request = globalThis.fetch;
 const site = "https://www.estaabiertoelretiro.com";
@@ -12,9 +15,11 @@ function reading(code, observations = null) {
     status: code >= 5 ? "closed" : code === 4 ? "restricted" : "open",
     message: "Estado actual del parque",
     updated_at: new Date().toISOString(),
-    incidents: null, observations, source_updated_at: null, predicted_opening: null,
+    incidents: null, observations, source_updated_at: null,
   };
 }
+
+const staleSnapshot = { ...reading(6), updated_at: "2026-01-14T12:00:00Z" };
 
 async function serve(t, respond) {
   const { default: es } = await import("../api/es.mjs");
@@ -72,9 +77,6 @@ test("protected preview checks its own deployment and keeps the bypass header se
   assert.ok(html.includes('name="theme-color" content="#1B2A4A"'));
 });
 
-import { chromium } from "playwright";
-import { existsSync } from "node:fs";
-
 const macChromium = "/Applications/Chromium.app/Contents/MacOS/Chromium";
 
 async function openPage(t, now = daytime, javaScriptEnabled = true) {
@@ -84,8 +86,10 @@ async function openPage(t, now = daytime, javaScriptEnabled = true) {
   t.after(() => browser.close());
   const page = await browser.newPage({ javaScriptEnabled, timezoneId: "America/Los_Angeles" });
   page.setDefaultTimeout(5000);
-  await page.clock.install({ time: now - 1000 });
-  await page.clock.pauseAt(now);
+  if (javaScriptEnabled) {
+    await page.clock.install({ time: now - 1000 });
+    await page.clock.pauseAt(now);
+  }
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
@@ -100,10 +104,39 @@ async function openPage(t, now = daytime, javaScriptEnabled = true) {
     }
     if (pathname === "/" || pathname === "/en") return route.continue();
     if (pathname.startsWith("/_vercel/")) return route.fulfill({ body: "" });
-    if (pathname === "/status.json") return route.fulfill({ json: reading(6) });
+    if (pathname === "/status.json") return route.fulfill({ json: staleSnapshot });
     return route.fulfill({ path: "dist" + pathname });
   });
   return page;
+}
+
+async function checkSearchMetadata(page, lang) {
+  const es = lang === "es";
+  const meta = await page.evaluate(() => ({
+    lang: document.documentElement.lang,
+    title: document.title,
+    description: document.querySelector('meta[name="description"]').content,
+    canonical: document.querySelector('link[rel="canonical"]').href,
+    alternates: Object.fromEntries(Array.from(document.querySelectorAll('link[hreflang]'),
+      link => [link.hreflang, link.href])),
+    manifest: document.querySelector('link[rel="manifest"]').getAttribute("href"),
+    hours: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent)
+      .about.openingHoursSpecification,
+    protected: !!document.querySelector("h1").closest("[data-nosnippet]"),
+  }));
+  assert.equal(meta.lang, lang);
+  assert.equal(meta.title, es ? "¿Está abierto el Retiro?" : "Is Retiro Open?");
+  assert.match(meta.description, es ? /a qué hora cierra hoy/ : /today's opening hours/);
+  assert.doesNotMatch(meta.description, /ABIERTO|OPEN|CLOSED|CERRADO|\d\d:\d\d/);
+  assert.equal(meta.canonical, es ? site + "/" : site + "/en");
+  assert.deepEqual(meta.alternates, { es: site + "/", en: site + "/en", "x-default": site + "/" });
+  assert.equal(meta.hours.opens, "06:00");
+  assert.equal(meta.hours.closes, "22:00");
+  assert.equal(meta.protected, true);
+  assert.equal(meta.manifest, es ? "/manifest.webmanifest" : "/en/manifest.webmanifest");
+  const manifest = JSON.parse(await readFile("dist" + meta.manifest, "utf8"));
+  assert.equal(manifest.start_url, es ? "/" : "/en");
+  assert.equal(manifest.name, es ? "¿Retiro Abierto?" : "Is Retiro Open?");
 }
 
 for (const [path, lang, answer, restriction] of [
@@ -113,7 +146,7 @@ for (const [path, lang, answer, restriction] of [
   test(lang + " yellow alert is visible and announced before, during and after hydration", async t => {
     process.env.VERCEL_ENV = "production";
     t.mock.timers.enable({ apis: ["Date"], now: daytime });
-    const origin = await serve(t, async url => Response.json(reading(url.endsWith("/status.json") ? 6 : 3)));
+    const origin = await serve(t, async url => Response.json(url.endsWith("/status.json") ? staleSnapshot : reading(3)));
     const page = await openPage(t);
     const polls = [];
     await page.route("**/api/status*", route => {
@@ -146,6 +179,7 @@ for (const [path, lang, answer, restriction] of [
     };
     assert.ok((await response.text()).includes(">" + answer + "</h1>"));
     await checkYellow();
+    await checkSearchMetadata(page, lang);
     const weatherRequested = page.waitForRequest("**/api/aemet-warnings*");
     loadScript();
     await weatherRequested;
@@ -156,6 +190,9 @@ for (const [path, lang, answer, restriction] of [
     await page.clock.runFor(10);
     await status.getByText(/@MADRID/).waitFor();
     await checkYellow();
+    await checkSearchMetadata(page, lang);
+    const banner = page.frameLocator(`iframe[src="/ads/suru/${lang}.html"]`);
+    assert.equal(await banner.locator('meta[name="robots"]').getAttribute("content"), "noindex, nofollow");
     assert.deepEqual(await page.evaluate(() => window.headlines), [answer]);
     assert.deepEqual(polls, []);
     const pollDone = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
@@ -209,5 +246,34 @@ test("Madrid night takes precedence only for alerts 1–4 and follows the curren
       assert.equal(html.includes("Closed due to weather warning"), code >= 5);
       assert.equal(html.includes("Closes at 00:00"), !night && code <= 4);
     }
+  }
+});
+
+test("municipal text stays literal across server rendering and hydration", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const observation = '</script><script>window.injected=true</script> $& __THEME__ <!--app-html--> ñ';
+  const origin = await serve(t, async () => Response.json(reading(2, observation)));
+  const page = await openPage(t);
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  const response = await page.goto(origin);
+  assert.ok(!(await response.text()).includes("<script>window.injected"));
+  await page.locator("iframe").waitFor({ state: "attached" });
+  assert.equal(await page.evaluate(() => window.injected), undefined);
+  assert.ok((await page.getByRole("status").innerText()).includes(observation));
+});
+
+test("without JavaScript, unavailable pages still offer hours and the official source", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const origin = await serve(t, async () => new Response(null, { status: 502 }));
+  const page = await openPage(t, daytime, false);
+  for (const [path, text] of [["/", "Estado no disponible"], ["/en", "Status unavailable"]]) {
+    await page.goto(origin + path);
+    const status = page.getByRole("status");
+    assert.ok(await status.getByRole("heading", { name: text }).isVisible());
+    assert.match(await status.innerText(), /06:00 – 22:00/);
+    assert.match(await status.getByRole("link").getAttribute("href"), /^https:\/\/www\.madrid\.es\//);
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#7F8C8D");
   }
 });

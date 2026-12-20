@@ -63,3 +63,28 @@ test("active warning has priority over upcoming signals", () => {
 
   assert.equal(advisory.state, "likely_closed_now");
 });
+
+test("weather simulations are limited to non-cacheable development and preview checks", async () => {
+  const { default: handler } = await import("../../api/aemet-warnings");
+  const original = process.env;
+  try {
+    for (const env of ["preview", "development", "production"]) {
+      process.env = { ...original, VERCEL_ENV: env, AEMET_API_KEY: "" };
+      const headers = new Headers();
+      let status = 0;
+      const response = {
+        setHeader: (name: string, value: string) => headers.set(name, value),
+        status(code: number) { status = code; return this; },
+        json() {},
+      };
+      await handler(
+        { method: "GET", query: { mock: "true", warning: "true" } } as Parameters<typeof handler>[0],
+        response as unknown as Parameters<typeof handler>[1],
+      );
+      assert.equal(status, env === "production" ? 503 : 200);
+      assert.equal(headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    process.env = original;
+  }
+});

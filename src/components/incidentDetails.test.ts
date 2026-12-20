@@ -3,6 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import App from "../App";
+import { resolveParkHours } from "../utils/parkHours";
 import type { Locale } from "../i18n";
 import type { RetiroStatus } from "../types";
 import { Providers } from "./Providers";
@@ -16,7 +17,7 @@ function statusHtml(locale: Locale, details: Partial<RetiroStatus>) {
     ...details,
   };
   return renderToStaticMarkup(createElement(Providers, {
-    children: createElement(App, { initialData, initialLocale: locale }),
+    children: createElement(App, { initialData, locale, initialHours: resolveParkHours(new Date(initialData.updated_at)) }),
   }));
 }
 

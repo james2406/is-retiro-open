@@ -1,24 +1,11 @@
-import type { StatusCode } from "../types";
+import { ERROR_THEME, NIGHT_THEME, STATUS_THEMES, type StatusCode } from "../types";
+import type { ParkHoursState } from "./parkHours";
 
-export type PrimaryStatusMode = "official";
-
-export interface PrimaryStatusResolution {
-  mode: PrimaryStatusMode;
-  themeCode: StatusCode;
-}
-
-/**
- * Determines the main status displayed to users.
- *
- * Rules:
- * - Never override Madrid's official park status from weather advisories.
- */
-export function resolvePrimaryStatus(
-  code: StatusCode | null | undefined
-): PrimaryStatusResolution {
-  if (!code) {
-    return { mode: "official", themeCode: 1 };
+/** Madrid alert closures take priority over regular night hours. */
+export function resolvePrimaryStatus(code: StatusCode | null | undefined, hours: ParkHoursState) {
+  if (!code) return { mode: "unavailable", theme: ERROR_THEME } as const;
+  if (hours === "closed_for_night" && code <= 4) {
+    return { mode: "night", theme: NIGHT_THEME } as const;
   }
-
-  return { mode: "official", themeCode: code };
+  return { mode: "official", theme: STATUS_THEMES[code] } as const;
 }

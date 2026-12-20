@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { renderToString } from "react-dom/server";
-import App, { pageTheme, type AppProps } from "./App";
+import App, { type AppProps } from "./App";
 import { Providers } from "./components/Providers";
 import type { Locale } from "./i18n";
 import { pageMetadata, serializeForScript, SITE_URL } from "./pageMetadata";
 import { fetchRetiroStatus } from "./utils/madridApi";
+import { resolvePrimaryStatus } from "./utils/primaryStatus";
 import { resolveParkHours } from "./utils/parkHours";
 
 export async function servePage(
@@ -32,8 +33,9 @@ export async function servePage(
   const initialHours = resolveParkHours(now);
   const props: AppProps = { initialData, locale, initialHours, fixedHours };
   const markup = renderToString(<Providers><App {...props} /></Providers>);
+  const { theme } = resolvePrimaryStatus(initialData?.code, initialHours.state);
   const html = pageMetadata(template, initialData, locale, initialHours)
-    .replaceAll("__THEME__", pageTheme(initialData, initialHours).bgColor)
+    .replaceAll("__THEME__", theme.bgColor)
     .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)}</script>`)
     .replace("<!--app-html-->", () => markup);
 
