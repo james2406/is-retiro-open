@@ -4,7 +4,34 @@
 at `c09180b` passed the deployed checks below. Production was read only.
 The main trade-off is slower first responses from request-time rendering.
 
-## Evidence (UTC, cdg1)
+## After review (UTC, cdg1)
+
+The [revised preview](https://is-retiro-open-9eia1mz3y-james-morans-projects-37b3b193.vercel.app)
+at `dbbe40e` passed on 20 December 2026. All 86 automated tests passed
+(69 unit and HTTP, 13 startup, 4 recovery), including interrupted requests
+on reconnect, expired responses and secondary text contrast. The build also
+passed with outbound networking disabled.
+
+- Madrid and GET agreed on orange code 4, restricted access, 12:00–18:00.
+  At 11:00:44 the original `c09180b` deployment below also served code 4
+  from both pages and the API, replacing code 3 without a rebuild.
+- GET, HEAD and OPTIONS returned 200. The 308 redirect, both HTML responses
+  and GET shared the 11:00:10.610 check (905 ms MISS). A HIT at age 57
+  retained that time. The next MISS at 11:01:14.208 took 605 ms. Vercel
+  logged both browser polls as static HITs at 11:01:24 and 11:01:27.
+  Each tab showed the refreshed timestamp after a single poll, without a
+  startup poll, hydration warning or direct Madrid request.
+- Raw HTML, disabled JavaScript, the first heading and accessibility tree
+  all showed the same restrictions in both languages. Both guidance fixtures,
+  outage history, reconnect and advisory checks passed. The AEMET proxy
+  returned 200 JSON from cdg1. With the browser clock controlled against the
+  deployed pages, both languages crossed winter closing, summer opening and
+  midnight closing correctly.
+- The exact Open Graph and Twitter image URLs used the protected preview
+  origin and matched all 16 decoded 1200×630 PNGs. Canonicals still used the
+  public domain. The production URLs require a post-release check.
+
+## Initial preview evidence (UTC, cdg1)
 
 - At 10:42:21.687 Madrid reported Jardines del Buen Retiro, code 3, 20/12/2026,
   `De 10:00H a 12:00H`, null observations and guidance. GET returned 200 JSON,
@@ -46,7 +73,7 @@ snippet and ad protections passed. OG and Twitter text, check time, alt and
 image agreed, with no invented outage time. All 16 localized preview PNG paths
 returned 200 and decoded at 1200×630 with the expected colors. At `c09180b`
 the tags pointed to production, so these checks used the paths on preview.
-Recheck the absolute image URLs on the revised preview.
+The revised preview above fixed the image origin.
 
 ## Controlled checks
 
@@ -71,9 +98,11 @@ FCP is the browser's first contentful paint. Production's first answer was
 |---|---|---:|---:|---:|---:|
 | Production HIT / static snapshot | es | 6 | 158 | 273 | 310 |
 | Production HIT / static snapshot | en | 6 | 115 | 185 | 227 |
-| Preview MISS / HIT | es | 6 | 177 | 251 | 283 |
-| Preview MISS / HIT | en | 6 | 208 | 293 | 334 |
-| Preview MISS / MISS (isolated run above) | es | 1 | 334 | 381 | 429 |
+| Initial preview MISS / HIT | es | 6 | 177 | 251 | 283 |
+| Initial preview MISS / HIT | en | 6 | 208 | 293 | 334 |
+| Initial preview MISS / MISS (isolated run above) | es | 1 | 334 | 381 | 429 |
+| Revised preview MISS / HIT | es | 6 | 214 | 316 | 366 |
+| Revised preview MISS / HIT | en | 6 | 216 | 300 | 347 |
 
 Production API failed 3/3 (500 MISS, 831/368/302 ms), so no warm baseline.
 Preview API warm HITs took 128/37/62 ms in the matching three rounds.
@@ -82,8 +111,14 @@ First preview navigations reached 758 ms TTFB even on API hits. In the
 cache. First page functions took ~515/596 ms before requesting status, then
 21–91 ms, consistent with function startup. Earlier `8a59d07` rendered in
 iad1 and got a different check from a cdg1 API probe. Co-locating in cdg1 restored
-reuse here. Other regions can still miss independently. The English median
-first frame cost ~108 ms more for a reliable answer. These small protected
+reuse here. Other regions can still miss independently.
+
+On the revised preview the median first correct heading took 43 ms longer
+in Spanish and 115 ms longer in English than the incorrect production heading.
+The first Spanish navigation during the separate polling check took 1,042 ms
+to first byte. In the second timing round, the stylesheet finished 31–171 ms
+after its request and the first heading followed within 2 ms. Both function
+startup and asset delivery can affect the result. These small protected
 preview samples include startup and network variability, including a 3.2 s
 production TTFB outlier. Recheck public latency after rollout.
 
