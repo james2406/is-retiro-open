@@ -87,7 +87,7 @@ export function StatusCard({
       className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:p-8"
     >
       {/* Keep time-sensitive answers and history out of search snippets. */}
-      <div data-nosnippet style={{ color: theme.detailColor }}>
+      <div data-nosnippet style={{ color: theme.detailColor ?? theme.textColor }}>
         <div
           className="flex flex-col items-center text-center max-w-2xl"
           role="status"
@@ -109,7 +109,7 @@ export function StatusCard({
           <div className="mt-6 flex flex-col items-center gap-2">
             <p className="text-xl sm:text-2xl font-medium">{description}</p>
 
-            <p className="flex items-center gap-1.5 text-base sm:text-lg font-medium">
+            <p className={`flex items-center gap-1.5 text-base sm:text-lg font-medium${data ? " opacity-90" : ""}`}>
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
               {parkHoursRegularText}
             </p>
@@ -131,7 +131,7 @@ export function StatusCard({
               </p>
             )}
             {observations && (
-              <div className="mt-2 flex items-start gap-2 bg-black/5 rounded-lg p-4">
+              <div className="mt-2 flex items-start gap-2 bg-white/10 rounded-lg p-4">
                 <Info className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
                 <p className="text-left whitespace-pre-line" lang="es">{observations}</p>
               </div>
@@ -156,7 +156,7 @@ export function StatusCard({
               href="https://x.com/MADRID"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-6 flex items-center gap-3 bg-white/10 rounded-xl px-5 py-4 hover:bg-white/20 transition-colors"
+              className="mt-6 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4 hover:bg-black/30 transition-colors"
             >
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{advisoryText}</span>
@@ -165,7 +165,7 @@ export function StatusCard({
 
           {/* Park hours pill - only when park is not already weather-closed (codes 1-4) */}
           {data && parkHoursPillText && data.code >= 1 && data.code <= 4 && (
-            <div className="mt-4 flex items-center gap-3 bg-white/10 rounded-xl px-5 py-4">
+            <div className="mt-4 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4">
               <Clock className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{parkHoursPillText}</span>
             </div>
@@ -173,14 +173,14 @@ export function StatusCard({
 
           {/* Context note when active warning may predate official park feed updates */}
           {data && advisoryState === "likely_closed_now" && data.code <= 4 && (
-            <p className="mt-3 text-sm">
+            <p className="mt-3 text-sm opacity-80">
               {t.adjustedStatusNote}
             </p>
           )}
 
           {/* Timestamps */}
           {data && (
-            <p className="mt-4 text-sm">
+            <p className="mt-4 text-sm opacity-80">
               <LastCheck reading={data} t={t} />
             </p>
           )}

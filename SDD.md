@@ -135,7 +135,12 @@ unchanged. Check `/api/aemet-warnings` on preview before rollout.
 ### 4.2 User Interface (UI)
 
 - **Primary View:** Large status card with color-coded background.
-- **Accessibility:** High contrast (WCAG AA), ARIA roles for status updates.
+- **Status colours and accessibility.** Verified status pages use white text
+  except on yellow, which uses black. Regular hours use 90% opacity, and
+  advisory notes and check times use 80%. This preserves the original design
+  even where text falls below the WCAG AA contrast threshold of 4.5:1 for
+  normal text. The grey unavailable page keeps a white heading and dark,
+  full-opacity details and history. A polite live region announces status updates.
 - **Localization:** Both languages are available in the first HTML response.
 - **Regular hours:** 06:00 to midnight from April through September and
   06:00 to 22:00 from October through March. Outside those hours, alerts 1–4
