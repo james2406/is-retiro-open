@@ -15,19 +15,6 @@ function incidentText(value: unknown): string | null {
   return value;
 }
 
-/** Converts an ArcGIS epoch-ms date to "HH:MM" in the Europe/Madrid timezone. */
-function formatAperturaTime(epochMs: number | null): string | null {
-  if (epochMs === null) return null;
-  const date = new Date(epochMs);
-  if (isNaN(date.getTime())) return null;
-  return date.toLocaleTimeString("es-ES", {
-    timeZone: "Europe/Madrid",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
 const RETIRO_API_URL =
   "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query";
 
@@ -58,7 +45,7 @@ function getMockData(mockCode: StatusCode): RetiroStatus {
     observations: mockCode === 2 ? "Obras en la zona del estanque" : null,
     updated_at: new Date().toISOString(),
     source_updated_at: mockSourceDate,
-    predicted_opening: mockCode >= 5 ? "18:00" : null,
+    reopening_guidance: mockCode >= 5 ? 1 : undefined,
   };
 }
 
@@ -141,6 +128,7 @@ export async function fetchMadridStatus(): Promise<RetiroStatus> {
   if (!record) throw new Error("Retiro park data not found");
 
   const code = normalizeMadridAlertCode(record.ALERTA_DESCRIPCION);
+  const guidance = record.PREVISION_APERTURA;
   return {
     status: getStatusType(code),
     code,
@@ -148,7 +136,7 @@ export async function fetchMadridStatus(): Promise<RetiroStatus> {
     incidents: incidentText(record.HORARIO_INCIDENCIA),
     observations: incidentText(record.OBSERVACIONES),
     source_updated_at: incidentText(record.FECHA_INCIDENCIA),
-    predicted_opening: formatAperturaTime(typeof record.PREVISION_APERTURA === "number" ? record.PREVISION_APERTURA : null),
+    reopening_guidance: guidance === 1 || guidance === 2 ? guidance : undefined,
     updated_at: new Date().toISOString(),
   };
 }
