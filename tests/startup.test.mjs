@@ -148,12 +148,13 @@ for (const [path, lang, answer, restriction] of [
   test(lang + " yellow alert is visible and announced before, during and after hydration", async t => {
     process.env.VERCEL_ENV = "production";
     t.mock.timers.enable({ apis: ["Date"], now: daytime });
-    const origin = await serve(t, async url => Response.json(url.endsWith("/status.json") ? staleSnapshot : reading(3)));
+    let current = reading(3);
+    const origin = await serve(t, async url => Response.json(url.endsWith("/status.json") ? staleSnapshot : current));
     const page = await openPage(t);
     const polls = [];
     await page.route("**/api/status*", route => {
       polls.push(route.request().url());
-      return route.fulfill({ json: reading(6) });
+      return route.fulfill({ json: current });
     });
     let loadScript, sendWeather;
     const script = new Promise(resolve => { loadScript = resolve; });
@@ -197,11 +198,19 @@ for (const [path, lang, answer, restriction] of [
     assert.equal(await banner.locator('meta[name="robots"]').getAttribute("content"), "noindex, nofollow");
     assert.deepEqual(await page.evaluate(() => window.headlines), [answer]);
     assert.deepEqual(polls, []);
+    // Simulate the shared endpoint returning a new reading after cache expiry.
+    t.mock.timers.setTime(daytime + 60_000);
+    current = reading(6);
+    const closed = lang === "en" ? "CLOSED" : "CERRADO";
+    const freshHtml = await (await request(origin + path)).text();
+    assert.ok(freshHtml.includes(">" + closed + "</h1>"));
+    assert.ok(freshHtml.includes(current.updated_at));
     const pollDone = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
     await page.clock.runFor(60_000);
     await pollDone;
     await page.clock.runFor(10);
-    await status.getByRole("heading", { name: lang === "en" ? "CLOSED" : "CERRADO" }).waitFor();
+    await status.getByRole("heading", { name: closed }).waitFor();
+    assert.equal(await status.locator("time").getAttribute("datetime"), current.updated_at);
     assert.deepEqual(polls, [origin + "/api/status"]);
   });
 }
@@ -370,4 +379,30 @@ test("social cards match the initial status and serve localized PNGs", async t =
       assert.equal(Buffer.from(ctx.getImageData(0, 0, 1, 1).data).toString("hex"), color + "ff");
     }
   }
+});
+
+test("the legacy URL redirects to the current reading and propagates outages", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const legacy = origin + "/status.json";
+  const redirect = await request(legacy, { redirect: "manual" });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get("location"), "/api/status");
+
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  let code = 3;
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    features: [{ attributes: { ZONA_VERDE: "El Retiro", ALERTA_DESCRIPCION: code } }],
+  }));
+  const current = await request(legacy);
+  assert.equal(current.url, origin + "/api/status");
+  const reading = await current.json();
+  assert.equal(reading.code, 3);
+  assert.deepEqual(reading, await (await request(origin + "/api/status")).json());
+
+  code = null;
+  const unavailable = await request(legacy);
+  assert.equal(unavailable.status, 502);
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
 });

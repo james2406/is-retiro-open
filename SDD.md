@@ -17,42 +17,54 @@ Madrid City Council.
   text.
 - **Key Functionality:** Real-time status checking, color-coded accessibility
   interface, description of weather/protocol restrictions.
-- **Functional Scope:** Status is derived from Madrid's park meteorological
-  alert protocol (codes 1-7) plus AEMET warning cross-checks. Upstream code 7
-  is normalized to the existing internal closed state (code 6).
+- **Functional Scope:** Madrid's park alert and regular hours determine
+  access. Code 7 maps to closed (code 6). AEMET warnings are supplementary.
 - **Out of Scope:** Extraordinary non-weather closures (e.g., fire, police or
   security incidents, public health restrictions, maintenance or event
   closures) unless explicitly reflected in the municipal alert feed.
-- **Constraints:** Frontend-focused with hybrid SSG + Client-Side Fetching for
-  performance and resilience.
 
 ## 2. Architecture Overview
 
-The application follows a **Hybrid Static Site Generation (SSG)** architecture
-with **Client-Side Revalidation**.
-
-- **Hosting:** Vercel (Static Hosting / CDN).
-- **Client:** React 19 (Vite) Single Page Application.
-- **Data Source:** Madrid City Council (Ayuntamiento de Madrid) ESRI REST API.
-- **Build Strategy:**
-  - **Build Time (SSG):** The `prerender.ts` script fetches the _current_ status
-    from the Madrid API and generates a pre-rendered `index.html`. This ensures
-    users receive meaningful content (not a spinner) immediately on load.
-  - **Deployment Automation:** A GitHub Action triggers a Vercel rebuild every
-    60 minutes to keep the static HTML fresh.
-- **Run Time (Client):**
-  - **Hydration:** React hydrates the pre-rendered HTML.
-  - **Background Revalidation:** The client immediately (and then every 60
-    seconds) fetches the latest status from the Madrid API (CORS enabled) to
-    ensure the data is up-to-the-second fresh.
+Vercel renders Spanish (`/`) and English (`/en`) on each request. The page
+function reads `GET /api/status` and resolves regular hours in Europe/Madrid.
+The same reading, locale and initial hours drive the HTML, theme, accessible
+announcement, social metadata and React hydration. Both pages work without
+JavaScript. HTML uses `Cache-Control: no-store`.
 
 ```mermaid
 graph LR
-    Build[Build Process] -- 1. Fetch Status --> API[Madrid API]
-    Build -- 2. Generate HTML --> Vercel[Vercel CDN]
-    User[User Browser] -- 3. Request Page --> Vercel
-    User -- 4. Client-Side Fetch (Update) --> API
+    Browser -->|Page request| Page[Spanish or English page function]
+    Page -->|GET /api/status| CDN[Regional Vercel cache]
+    Browser -->|Poll /api/status| CDN
+    CDN -->|Miss or expiry| Status[Status function]
+    Status -->|Check park alert| Madrid[Madrid City Council]
 ```
+
+### 2.1 Freshness
+
+- Only the status function contacts Madrid. Successful responses have a
+  **60-second regional Vercel CDN lifetime**. Browsers must revalidate
+  before reuse. There is no stale-while-revalidate period for park alerts.
+  Different regions may check Madrid independently.
+- Both locales and browser polls use the same path without query parameters
+  for live checks. Production rendering uses the canonical site origin.
+  Protected previews use their own `VERCEL_URL` and the server-side
+  `VERCEL_AUTOMATION_BYPASS_SECRET` for the status request.
+- A fresh reading skips the initial browser fetch. Active tabs poll every
+  60 seconds, check overdue readings on focus or return to visibility, and
+  recheck on reconnect. A change just after a successful check can take
+  nearly two minutes to reach a tab if it polls just before cache expiry.
+- `/status.json` permanently redirects (HTTP 308) to `/api/status`. Following
+  the redirect gives the same response, including errors, with no separate
+  status cache or static fallback.
+
+### 2.2 Builds and deployment
+
+Use the normal Vercel deployment process for code and asset changes.
+`npm run build` type-checks the app, bundles the client and page renderer,
+and prepares static assets and localized manifests. It requires no Madrid
+connection and emits no park reading. A new alert reaches visitors through
+cache expiry and polling without a scheduled job, deploy hook or release.
 
 ## 3. Data Source Integration
 
@@ -61,9 +73,8 @@ graph LR
 - **URL:**
   `https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query`
 - **Method:** `GET`
-- **CORS:** Enabled by the provider (`Access-Control-Allow-Origin: *`).
-- **Layer Reliability:** The application verifies the layer name includes
-  "ALERTAS" to ensure data integrity.
+- **Validation:** Require an El Retiro record and an integer alert code from 1
+  through 7. Missing or invalid values make the status unavailable.
 - **Dataset Scope:** This source is an alerts feed for meteorological park
   protocol states, not a complete taxonomy of all closure causes.
 
@@ -86,7 +97,7 @@ graph LR
 > confirms that Code 5 represents a standard "Red Alert" where gates are locked
 > and access is prohibited, indistinguishable from Code 6 for the end user.
 > Madrid code 7 is likewise indistinguishable from internal code 6 for the end
-> user and is normalized at each ingestion boundary.
+> user and is normalized by the status function.
 
 ## 4. Frontend Design
 
@@ -95,93 +106,78 @@ graph LR
 - **Framework:** React 19 + TypeScript (via Vite).
 - **Styling:** Tailwind CSS 4.
 - **Icons:** Lucide React.
-- **Build Tooling:** `tsx` for TypeScript execution during build.
+- **Build Tooling:** TypeScript, Vite and esbuild.
 
 ### 4.2 User Interface (UI)
 
 - **Primary View:** Large status card with color-coded background.
 - **Accessibility:** High contrast (WCAG AA), ARIA roles for status updates.
-- **Localization:** Spanish is the default state (baked into HTML). English is
-  available via hydration if detected.
+- **Localization:** Both languages are available in the first HTML response.
+- **Regular hours:** 06:00 to midnight from April through September and
+  06:00 to 22:00 from October through March. Outside those hours, alerts 1–4
+  show regular night closure. Alerts 5–7 retain the alert closure. Active
+  tabs recalculate hours at minute boundaries and on return to visibility.
 
 ## 5. Technical Implementation Details
 
-### 5.1 Request Logic & Resilience
+### 5.1 Request Logic and Resilience
 
-1. **Shared Logic:** Both the build script and client hook use a shared utility
-   (`src/utils/madridApi.ts`) to fetch and parse data.
-2. **Retry Strategy:** On network failure, retry 3 times with exponential
-   backoff (1s, 2s, 4s).
-3. **Timeout:** Abort request after 8 seconds.
-4. **Build Failure:** If the API is unreachable during the build process, the
-   build **fails** (exit code 1) to prevent deploying stale or "default open"
-   data.
-5. **Client Error:** If the client cannot reach the API, it retains the
-   pre-rendered (stale) data if available, or shows an "Offline" state.
+The status function bounds the Madrid request to eight seconds. An upstream
+timeout returns HTTP 504. Other upstream errors, missing park data and invalid
+payloads return HTTP 502. These JSON errors use `Cache-Control: no-store`.
+The page function and browser allow up to ten seconds for the status request.
 
-### 5.2 Internal Data Model
+On failure or disconnection the page shows **Status unavailable**, regular
+hours and the official link. A prior reading in an open tab appears only as
+history with its last successful check. Automatic checks continue and restore
+the current answer on success.
 
-```typescript
-interface RetiroStatus {
-  status: "open" | "restricted" | "closed";
-  code: 1 | 2 | 3 | 4 | 5 | 6;
-  message: string;
-  incidents: string | null;
-  observations: string | null;
-  updated_at: string; // ISO String - when we fetched the data
-  source_updated_at: string | null; // "DD/MM/YYYY" - when Madrid updated the alert (FECHA_INCIDENCIA)
-}
+### 5.2 Reading the Status Response
+
+See `RetiroStatus` in `src/types.ts` for the successful response contract.
+
+- `updated_at` is the ISO timestamp of the last successful Madrid check.
+  Cache hits, page loads and failed checks do not advance it. The page
+  displays it in Madrid time.
+- `source_updated_at` carries Madrid's incident date or dates
+  (`FECHA_INCIDENCIA`), independent of when the service checked the feed.
+- `incidents` carries incident hours. `observations` carries Madrid's notes.
+  Optional `reopening_guidance` means inspections must finish (1) or visitors
+  should consult the observations (2). Neither value predicts a time.
+
+## 6. Development and Testing
+
+### 6.1 Local checks
+
+After `npm ci`, run `npm test` for the domain and HTTP checks. With Chromium
+installed for Playwright (or `CHROMIUM_PATH` set), run `npm run test:startup`
+for built pages, hydration, polling and the legacy redirect, and
+`npm run test:recovery` for outages and reconnects.
+
+To check build independence on macOS, deny outbound connections for the
+build alone, then run the startup tests against that same output.
+
+```sh
+sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' npm run build
+node --test tests/startup.test.mjs
 ```
 
-### 5.3 Stale Data Warning
+Use `npm run dev` for development or `npm run preview` to serve an existing
+build. Local servers exercise the HTTP routes without Vercel's regional
+cache. Verify CDN reuse and expiry separately on a deployed preview.
 
-The Madrid API provides `FECHA_INCIDENCIA`, the date when they last updated the
-alert status.
+#### Simulations
 
-#### Stale Data Detection
+Use development or Vercel preview for these fixtures. Simulated responses
+are uncached. Production ignores simulation parameters.
 
-If `source_updated_at` is **yesterday or older** (compared to today in Madrid
-timezone), the UI shows a warning:
+- `/?code=3&time=day` shows a yellow alert during regular hours.
+- `/en?code=3&time=night` shows regular night closure in English.
+- `/?mock=unavailable` simulates a failed check.
+- `/?mock=true&code=1&time=day&warningScenario=active` adds a weather
+  advisory. Other warning scenarios are `none`, `soon` and `later`.
 
-- Instead of "Actualizado: 14:32, 3 feb" (our fetch time)
-- Show "Última actualización: 2 feb" (Madrid's update date)
-
-This alerts users when the source data may be outdated, even though our site is
-fetching fresh data.
-
-```text
-| Status shown | Stale data? | UI behavior                            |
-|--------------|-------------|----------------------------------------|
-| Code 1-6     | No          | (nothing)                              |
-| Code 1-6     | Yes         | "Última actualización: {date}"         |
-```
-
-**Design rationale:** When data is fresh, no timestamp is shown - users don't
-need to know when we last checked if everything is current. The stale data
-warning only appears when actionable.
-
-**Note:** Verification links for uncertain states are handled by the AEMET
-weather warning integration (see Section 8).
-
-## 6. Development & Testing
-
-### 6.1 Mock Mode
-
-To facilitate testing of confirmed and predictive closure states without waiting
-for live weather events, the application supports query parameters:
-
-- `?mock=true`: Enables mock mode for park + warning data.
-- `?code=1..6`: Forces a specific park state from the Madrid status feed.
-- `?warningScenario=none|active|soon|later`: Forces predictive warning state.
-- `?warning=true|false`: Legacy warning mock flag (maps to `active`/`none`).
-
-Example URLs:
-
-- `?mock=true&code=1&warningScenario=none` (open, no advisory)
-- `?mock=true&code=1&warningScenario=active` (likely closed now advisory)
-- `?mock=true&code=1&warningScenario=soon` (closing soon advisory)
-- `?mock=true&code=1&warningScenario=later` (closing later today advisory)
-- `?mock=true&code=6&warningScenario=none` (officially closed)
+`code` accepts 1–7. `time=day` and `time=night` freeze only regular hours.
 
 ### 6.2 License & Attribution
 
@@ -191,173 +187,23 @@ Data is used under the _Madrid Open Data_ license.
   included in the footer. The advertising banner (section 9) reserves space at
   the end of the page so it never covers the attribution.
 
-## 7. Rich Media Preview (Open Graph)
+## 7. Rich Media Previews
 
-### 7.1 Purpose
+`src/pageMetadata.ts` fills the Open Graph and Twitter tags at request time.
+The description, image and alt text follow the same localized park status
+as the first visible answer. Include the last successful check in the social
+description when available. Search descriptions stay evergreen. Social
+platforms may keep earlier previews in their own caches.
 
-Enable rich link previews when sharing the site URL on social media and
-messaging apps. The preview image reflects the current park status at build
-time.
+The 1200×630 PNGs in `public/og/` cover six normalized alert codes, navy
+night closure and gray status unavailable in Spanish and English. To change
+artwork or copy, run `npm run generate-og` and commit the regenerated images.
+The generator uses `canvas`, the bundled Inter Bold font and the app's themes.
+An alert change only changes which image the page selects.
 
-### 7.2 Approach: Static Images
-
-There are 6 status codes × 2 locales = 12 possible OG images. Since content is
-fully determined at build time, we use **pre-generated static images** rather
-than runtime generation. This eliminates Edge Function complexity, font loading,
-caching strategies, and runtime failure modes.
-
-```text
-public/og/
-├── es-1.png   # Green, "ABIERTO"
-├── es-2.png   # Blue, "ABIERTO*"
-├── es-3.png   # Yellow, "ABIERTO*"
-├── es-4.png   # Orange, "ABIERTO*"
-├── es-5.png   # Red, "CERRADO"
-├── es-6.png   # Red, "CERRADO"
-├── en-1.png   # Green, "OPEN"
-├── en-2.png   # Blue, "OPEN*"
-├── en-3.png   # Yellow, "OPEN*"
-├── en-4.png   # Orange, "OPEN*"
-├── en-5.png   # Red, "CLOSED"
-└── en-6.png   # Red, "CLOSED"
-```
-
-Each image is 1200×630px with the layout:
-
-```text
-┌─────────────────────────────────────────────────────────────┐
-│                  [Background: Theme Color]                  │
-│                                                             │
-│              ¿Está abierto el Retiro?                       │
-│                       (48px)                                │
-│                                                             │
-│                       ABIERTO                               │
-│                      (180px bold)                           │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
-Colors match `STATUS_THEMES` from Section 3.2.
-
-#### 7.2.1 Image Generation Script
-
-Images are generated programmatically using the `canvas` package (a Node.js
-implementation of the HTML Canvas API). This approach:
-
-- Requires no external tools (ImageMagick, etc.)
-- Ensures consistency with theme colors defined in code
-- Uses Inter font to match the site's system-ui aesthetic
-- Makes regeneration trivial if colors or text change
-
-```bash
-npm run generate-og
-```
-
-The script (`scripts/generate-og-images.ts`) reads theme colors from the same
-constants used by the app and generates all 12 images. Generated images are
-committed to the repo.
-
-**Font:** Inter Bold (Apache 2.0 licensed) is bundled in `fonts/` to ensure
-consistent rendering across build environments. Inter closely matches the
-`system-ui` font stack used on the site.
-
-**Note:** The `canvas` package is included as a devDependency solely for this
-script. Since images are generated once and committed, it can be removed if
-desired—but keeping it enables easy regeneration.
-
-### 7.3 Implementation
-
-#### 7.3.1 Meta Tags (`index.html`)
-
-```html
-<!-- Open Graph -->
-<meta property="og:type" content="website" />
-<meta property="og:url" content="__OG_URL__" />
-<meta property="og:title" content="__OG_TITLE__" />
-<meta property="og:description" content="__OG_DESCRIPTION__" />
-<meta property="og:image" content="__OG_IMAGE__" />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="__OG_IMAGE_ALT__" />
-<meta property="og:locale" content="__OG_LOCALE__" />
-
-<!-- Twitter/X card type (falls back to OG for other fields) -->
-<meta name="twitter:card" content="summary_large_image" />
-```
-
-#### 7.3.2 Prerender Updates (`prerender.ts`)
-
-```typescript
-const SITE_URL = "https://www.estaabiertoelretiro.com";
-
-const OG_STATUS: Record<number, { es: string; en: string }> = {
-  1: { es: "ABIERTO", en: "OPEN" },
-  2: { es: "ABIERTO*", en: "OPEN*" },
-  3: { es: "ABIERTO*", en: "OPEN*" },
-  4: { es: "ABIERTO*", en: "OPEN*" },
-  5: { es: "CERRADO", en: "CLOSED" },
-  6: { es: "CERRADO", en: "CLOSED" },
-};
-
-const OG_DESCRIPTIONS: Record<number, { es: string; en: string }> = {
-  1: { es: "El Retiro está abierto.", en: "Retiro Park is open." },
-  2: {
-    es: "El Retiro está abierto con incidencias.",
-    en: "Retiro Park is open with incidents.",
-  },
-  3: {
-    es: "El Retiro está abierto con precaución.",
-    en: "Retiro Park is open with caution.",
-  },
-  4: {
-    es: "El Retiro tiene acceso restringido.",
-    en: "Retiro Park has restricted access.",
-  },
-  5: { es: "El Retiro está cerrado.", en: "Retiro Park is closed." },
-  6: { es: "El Retiro está cerrado.", en: "Retiro Park is closed." },
-};
-
-const OG_TITLES = { es: "¿Está abierto el Retiro?", en: "Is Retiro Open?" };
-const OG_LOCALES = { es: "es_ES", en: "en_GB" };
-
-// Inside locale loop:
-const code = statusData.code;
-const ogImage = `${SITE_URL}/og/${locale}-${code}.png`;
-
-html = html
-  .replaceAll(
-    "__OG_URL__",
-    locale === "es" ? SITE_URL : `${SITE_URL}/${locale}`,
-  )
-  .replaceAll("__OG_TITLE__", OG_TITLES[locale])
-  .replaceAll("__OG_DESCRIPTION__", OG_DESCRIPTIONS[code][locale])
-  .replaceAll("__OG_IMAGE__", ogImage)
-  .replaceAll(
-    "__OG_IMAGE_ALT__",
-    `${OG_TITLES[locale]} ${OG_STATUS[code][locale]}`,
-  )
-  .replaceAll("__OG_LOCALE__", OG_LOCALES[locale]);
-```
-
-### 7.4 File Changes
-
-| File                            | Action | Description                           |
-| ------------------------------- | ------ | ------------------------------------- |
-| `index.html`                    | Modify | Add OG meta tag placeholders          |
-| `public/og/*.png`               | Create | 12 static images (1200×630)           |
-| `prerender.ts`                  | Modify | Select correct image, replace tags    |
-| `scripts/generate-og-images.ts` | Create | Canvas-based image generation script  |
-| `fonts/Inter-Bold.ttf`          | Create | Inter font for OG images (Apache 2.0) |
-| `package.json`                  | Modify | Add `generate-og` script              |
-
-**Dependencies:** `canvas` (devDependency) — provides Node.js Canvas API for
-image generation without requiring external tools.
-
-### 7.5 Testing
-
-Validate with [opengraph.xyz](https://opengraph.xyz) or
-[Facebook Sharing Debugger](https://developers.facebook.com/tools/debug/).
-Confirm `view-source:` shows resolved URLs (no `__PLACEHOLDER__` text).
+Check the raw HTML in both locales for resolved image URLs and localized
+descriptions and alt text. Verify the images load for daytime, night and
+unavailable fixtures.
 
 ## 8. Weather Alert Integration (AEMET)
 
@@ -371,7 +217,7 @@ national weather service).
 **Problem:** When weather conditions deteriorate, the park may close before the
 API updates. Users seeing "ABIERTO" might waste a trip.
 
-**Solution:** Keep Madrid park code as the only main-status source, and use
+**Solution:** Keep the park alert and regular hours as the primary answer and use
 AEMET warnings as advisory context:
 
 - **Closed (official):** Madrid status code `5/6`
@@ -507,7 +353,7 @@ The warning data is a TAR archive containing CAP (Common Alerting Protocol) XML 
 
 #### Client-Side Fetch via Proxy API
 
-Weather warnings are fetched **client-side** when the page loads, via a proxy
+Weather warnings are fetched **client-side** after hydration, via a proxy
 API endpoint that fetches from AEMET.
 
 **Why a proxy:**
@@ -519,9 +365,9 @@ API endpoint that fetches from AEMET.
 
 ```mermaid
 graph LR
-    User[User Browser] -- 1. Load Page --> Vercel[Vercel CDN]
-    React[React App] -- 2. Fetch Park Status --> Madrid[Madrid API]
-    React -- 3. Fetch Warnings --> Proxy[/api/aemet-warnings]
+    User[User Browser] -- 1. Load Page --> Page[Page function]
+    Page -- 2. HTML with park status --> React[React App]
+    React -- 3. Fetch Warnings --> Proxy["/api/aemet-warnings"]
     Proxy -- 4. Call AEMET API with key --> AEMET[AEMET OpenData API]
     Proxy -- 5. Return warnings --> React
     React -- 6. Cross-reference --> UI[Show verify if needed]
@@ -543,8 +389,8 @@ graph LR
 8. Proxy returns full signal payload
 9. Client combines signal + park code in two decision helpers:
    - `closureAdvisory`: advisory state (`likely_closed_now`, `warning_soon`, `closing_later_today`)
-   - `primaryStatus`: main UI status (`official`)
-10. React keeps official status as primary and adds advisory banner messaging
+   - `primaryStatus`: main UI status (`official`, `night` or `unavailable`)
+10. React displays any applicable advisory separately from the park status
 
 #### Caching Strategy
 
@@ -562,7 +408,7 @@ This means:
 
 ### 8.5 UI Logic
 
-Main-status behavior (no override):
+During regular hours with a verified park alert:
 
 | Madrid Park Code | Warning Signal State      | Main Status (Big Text)      | Theme  | Notes |
 | ---------------- | ------------------------- | --------------------------- | ------ | ----- |
@@ -580,11 +426,6 @@ Advisory banner behavior:
   onset time (to avoid implying an exact closure minute).
 - When `likely_closed_now` is active, show a transparency note that official
   park updates may lag during active AEMET warnings.
-
-When `warning_soon` or `closing_later_today` applies and park code is `1`, the big text shows
-`ABIERTO*/OPEN*` (asterisk uncertainty marker).
-In these states, the subtitle switches to an advisory description
-(`warningSoonDescription` or `closingLaterTodayDescription`) instead of regular hours copy.
 
 #### Translations
 
@@ -621,7 +462,7 @@ same user-facing advisory copy regardless of severity level.
 | `src/hooks/useWeatherWarnings.ts` | Create | Client hook returning full warning signal |
 | `src/components/StatusCard.tsx`   | Modify | Render predictive advisory banners        |
 | `src/utils/closureAdvisory.ts`    | Create | Conservative decision helper for advisory state |
-| `src/utils/primaryStatus.ts`      | Create | Main-status resolver (official status passthrough) |
+| `src/utils/primaryStatus.ts`      | Create | Resolve the alert, night closure or unavailable state |
 | `src/i18n.ts`                     | Modify | Add predictive advisory translation keys  |
 | `src/types.ts`                    | Modify | Add `WeatherWarningSignal` type           |
 

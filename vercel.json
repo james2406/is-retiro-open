@@ -2,16 +2,14 @@
   "buildCommand": "npm run build",
   "framework": "vite",
   "regions": ["cdg1"],
-  "headers": [
+  "redirects": [
     {
       "source": "/status.json",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=0, s-maxage=0, must-revalidate"
-        }
-      ]
-    },
+      "destination": "/api/status",
+      "permanent": true
+    }
+  ],
+  "headers": [
     {
       "source": "/ads/(.*)",
       "headers": [
