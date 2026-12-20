@@ -4,12 +4,18 @@ import { defineConfig, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import status from "./api/status";
+import vercel from "./vercel.json";
 
 function localPages(server: ViteDevServer | PreviewServer) {
   server.middlewares.use(async (req, res, next) => {
     try {
       const url = req.url ?? "/";
-      const { pathname } = new URL(url, "http://localhost");
+      const { pathname, search } = new URL(url, "http://localhost");
+      const redirect = vercel.redirects.find(rule => rule.source === pathname);
+      if (redirect) {
+        res.writeHead(redirect.permanent ? 308 : 307, { Location: redirect.destination + search });
+        return res.end();
+      }
       if (pathname === "/api/status") return await status(req, res);
       if (pathname !== "/" && pathname !== "/en" && pathname !== "/en/") return next();
       const locale = pathname === "/" ? "es" : "en";
