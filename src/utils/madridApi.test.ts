@@ -232,8 +232,28 @@ test("response headers can prove expiry even when the browser's time estimate la
   assert.deepEqual(await fetchRetiroStatus({ now }), cachedReading);
   headers.set("Age", "61");
   await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  headers.delete("Date");
+  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+  headers.set("Age", "58");
+  headers.set("Date", "Fri, 14 Aug 2026 10:00:58 GMT");
+  assert.deepEqual(await fetchRetiroStatus({ now }), cachedReading);
   headers.delete("Age");
   headers.set("Date", "Fri, 14 Aug 2026 10:01:01 GMT");
+  await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
+});
+
+test("a cached reading can expire while its response body downloads", async t => {
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const body = new ReadableStream({
+    pull(controller) {
+      elapsed += 2100;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(cachedReading)));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { Age: "59" } }));
+  const now = () => Date.parse(cachedReading.updated_at) + 56_000 + elapsed;
   await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
 });
 

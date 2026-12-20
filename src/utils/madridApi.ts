@@ -49,15 +49,21 @@ export async function fetchRetiroStatus({
   const url = origin ? new URL(path, origin).href : path;
   const response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
+  const headersAt = performance.now();
   const data: unknown = await response.json();
   if (!isReading(data)) throw new Error("Invalid park status response");
-  // A slow HTML download or a sleeping tab can leave the browser estimate
-  // behind. Cached replies retain the original Date and advance their Age.
+
+  // The check predates caching. Age alone can prove expiry, even without
+  // Date. A proxy may refresh Date, so count the two independently.
+  const checkedAt = Date.parse(data.updated_at);
   const date = Date.parse(response.headers.get("Date") ?? "");
   const age = Number(response.headers.get("Age"));
-  const responseTime = date + (Number.isFinite(age) && age > 0 ? age * 1000 : 0);
-  const checkedAt = Date.parse(data.updated_at);
-  if (now() - checkedAt > STATUS_MAX_AGE_MS || responseTime - checkedAt > STATUS_MAX_AGE_MS) {
+  const ageAtHeaders = Math.max(
+    Number.isFinite(date) ? date - checkedAt : 0,
+    Number.isFinite(age) ? age * 1000 : 0,
+  );
+  const downloadMs = performance.now() - headersAt;
+  if (Math.max(now() - checkedAt, ageAtHeaders + downloadMs) > STATUS_MAX_AGE_MS) {
     throw new Error("Expired park status response");
   }
   return data;

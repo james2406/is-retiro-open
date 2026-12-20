@@ -127,7 +127,16 @@ async function holdScripts(page) {
   return release;
 }
 
-function agedReading(t, ageMs, code = 3) {
+async function releaseScriptsAfterDelay(t, page, release, delayMs) {
+  t.mock.timers.tick(delayMs);
+  await page.clock.runFor(delayMs);
+  const recheck = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  release();
+  await recheck;
+  await page.clock.runFor(100);
+}
+
+function setupProductionReading(t, ageMs, code = 3) {
   process.env.VERCEL_ENV = "production";
   t.mock.timers.enable({ apis: ["Date"], now: daytime });
   return { ...reading(code), updated_at: new Date(daytime - ageMs).toISOString() };
@@ -249,7 +258,7 @@ for (const [path, lang, answer, restriction] of [
 }
 
 test("the server's status request counts only once toward the age at hydration", async t => {
-  const cached = agedReading(t, 57_000);
+  const cached = setupProductionReading(t, 57_000);
   const origin = await serve(t, async () => {
     t.mock.timers.tick(2_000);
     return Response.json(cached);
@@ -269,22 +278,21 @@ test("the server's status request counts only once toward the age at hydration",
 });
 
 test("delay before the page handler starts does not invalidate a fresh poll", async t => {
-  const cached = agedReading(t, 58_500);
+  const cached = setupProductionReading(t, 59_000);
   const origin = await serve(t, async () => Response.json(cached), { beforeHandlerMs: 2200 });
   const page = await openPage(t, { realClock: true });
   await stubFailedWeather(page);
-  await page.route("**/api/status", route => route.fulfill({ json: cached }));
-  const recheck = page.waitForResponse("**/api/status");
+  // A distinct check time proves the UI accepted the 58.5-second-old poll.
+  const polled = { ...cached, updated_at: new Date(daytime - 58_500).toISOString() };
+  await page.route("**/api/status", route => route.fulfill({ json: polled }));
   await page.goto(origin + "/en");
-  await recheck;
-  await page.waitForTimeout(100);
   const status = page.getByRole("status");
+  await status.locator(`time[datetime="${polled.updated_at}"]`).waitFor();
   assert.doesNotMatch(await status.innerText(), /Status unavailable/);
-  assert.equal(await status.locator("time").getAttribute("datetime"), cached.updated_at);
 });
 
 test("a reading can expire before the first HTML byte arrives", async t => {
-  const cached = agedReading(t, 59_000);
+  const cached = setupProductionReading(t, 59_000);
   const origin = await serve(t, async () => Response.json(cached));
   // Keep the browser's real navigation timing while delaying delivery of the rendered HTML.
   const page = await openPage(t, { realClock: true });
@@ -306,7 +314,7 @@ test("a reading can expire before the first HTML byte arrives", async t => {
 });
 
 test("a reading that expires while scripts load is rechecked on hydration", async t => {
-  const cached = agedReading(t, 50_000);
+  const cached = setupProductionReading(t, 50_000);
   const origin = await serve(t, async () => Response.json(cached));
   const page = await openPage(t, { now: daytime - 300_000 }); // A slow device clock must not hide expiry.
   const release = await holdScripts(page);
@@ -317,12 +325,7 @@ test("a reading that expires while scripts load is rechecked on hydration", asyn
   await page.goto(origin + "/en", { waitUntil: "commit" });
   const status = page.getByRole("status");
   await status.getByRole("heading", { name: "OPEN*" }).waitFor();
-  await page.clock.runFor(30_000);
-  t.mock.timers.tick(30_000);
-  const recheck = page.waitForResponse("**/api/status");
-  release();
-  await recheck;
-  await page.clock.runFor(100);
+  await releaseScriptsAfterDelay(t, page, release, 30_000);
   // The repeated cached response is now 80 seconds old.
   await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
   assert.equal(checks, 1);
@@ -520,7 +523,7 @@ test("the legacy URL redirects to the current reading and propagates outages", a
 });
 
 test("an expired API reading stays unavailable through startup until a new check succeeds", async t => {
-  const expired = agedReading(t, 60_001, 6);
+  const expired = setupProductionReading(t, 60_001, 6);
   const origin = await serve(t, async () => Response.json(expired));
   const page = await openPage(t, { now: daytime + 300_000 }); // A fast device clock cannot invalidate a fresh check.
   await stubFailedWeather(page);
@@ -618,9 +621,8 @@ test("the English trailing slash redirects permanently and preserves the query",
 });
 
 test("without navigation timing, delayed hydration rechecks park status and polling continues", async t => {
-  process.env.VERCEL_ENV = "production";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const origin = await serve(t, async () => Response.json(reading(3)));
+  const initial = setupProductionReading(t, 0);
+  const origin = await serve(t, async () => Response.json(initial));
   const page = await openPage(t);
   await page.addInitScript(() => { performance.getEntriesByType = undefined; });
   const release = await holdScripts(page);
@@ -631,12 +633,7 @@ test("without navigation timing, delayed hydration rechecks park status and poll
   await page.goto(origin + "/en", { waitUntil: "commit" });
   const status = page.getByRole("status");
   await status.getByRole("heading", { name: "OPEN*" }).waitFor();
-  t.mock.timers.tick(61_000);
-  await page.clock.runFor(61_000);
-  const recheck = page.waitForResponse("**/api/status");
-  release();
-  await recheck;
-  await page.clock.runFor(100);
+  await releaseScriptsAfterDelay(t, page, release, 61_000);
   await status.getByRole("heading", { name: "CLOSED" }).waitFor();
 
   code = 1;
