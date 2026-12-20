@@ -13,6 +13,8 @@ import { formatIncidentHours } from "../utils/incidentHours";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 
+const pillClasses = "flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4";
+
 interface StatusCardProps {
   data: RetiroStatus | null;
   previous: RetiroStatus | null;
@@ -156,7 +158,7 @@ export function StatusCard({
               href="https://x.com/MADRID"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-6 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4 hover:bg-black/30 transition-colors"
+              className={`mt-6 ${pillClasses} hover:bg-black/30 transition-colors`}
             >
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{advisoryText}</span>
@@ -165,7 +167,7 @@ export function StatusCard({
 
           {/* Park hours pill - only when park is not already weather-closed (codes 1-4) */}
           {data && parkHoursPillText && data.code >= 1 && data.code <= 4 && (
-            <div className="mt-4 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4">
+            <div className={`mt-4 ${pillClasses}`}>
               <Clock className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{parkHoursPillText}</span>
             </div>

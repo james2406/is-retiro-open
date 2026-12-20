@@ -662,27 +662,36 @@ test("status pages preserve the original palette and dark unavailable details", 
   // The original palette intentionally allows some text below 4.5:1 contrast.
   const white = "rgb(255, 255, 255)";
   const black = "rgb(0, 0, 0)";
-  async function checkText(heading, details = heading) {
+  async function assertTextColors(primaryColor, detailColor = primaryColor) {
     const colors = selector => page.locator(selector).evaluateAll(elements =>
       [...new Set(elements.map(el => getComputedStyle(el).color))]
     );
-    assert.deepEqual(await colors("header h2, main h1, footer p, footer a"), [heading]);
-    assert.deepEqual(await colors("main p, main a, main time, main span"), [details]);
+    assert.deepEqual(await colors("header h2, main h1, footer p, footer a"), [primaryColor]);
+    assert.deepEqual(await colors("main p, main a, main time, main span"), [detailColor]);
   }
-  const opacity = text => page.getByText(text).evaluate(el => getComputedStyle(el).opacity);
-  // Read pixels to compare translucent colours regardless of CSS colour-space syntax.
+
+  const effectiveOpacity = text => page.getByText(text).evaluate(el => {
+    let opacity = 1;
+    for (let node = el; node; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+    return opacity;
+  });
+
+  // Normalize translucent CSS colours to sRGB before comparing them.
   const background = locator => locator.evaluate(el => {
     const ctx = document.createElement("canvas").getContext("2d");
     ctx.fillStyle = getComputedStyle(el).backgroundColor;
     ctx.fillRect(0, 0, 1, 1);
     const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    return [r, g, b, Math.round(a / 255 * 100)];
+    return `rgb(${r} ${g} ${b} / ${Math.round(a / 255 * 100)}%)`;
   });
+
   const themes = [
-    [1, [46, 204, 113, 100]], [2, [52, 152, 219, 100]],
-    [3, [241, 196, 15, 100]], [4, [230, 126, 34, 100]],
-    [5, [192, 57, 43, 100]], [6, [192, 57, 43, 100]],
-    ["night", [27, 42, 74, 100]],
+    [1, "rgb(46 204 113 / 100%)"], [2, "rgb(52 152 219 / 100%)"],
+    [3, "rgb(241 196 15 / 100%)"], [4, "rgb(230 126 34 / 100%)"],
+    [5, "rgb(192 57 43 / 100%)"], [6, "rgb(192 57 43 / 100%)"],
+    ["night", "rgb(27 42 74 / 100%)"],
   ];
   for (const [variant, expectedBackground] of themes) {
     const night = variant === "night";
@@ -691,30 +700,32 @@ test("status pages preserve the original palette and dark unavailable details", 
     await page.goto(origin + "/en" + (night ? "?time=night" : ""));
     await weatherDone;
     await page.clock.runFor(100);
-    assert.deepEqual(await background(page.locator("body")), expectedBackground);
+    assert.equal(await background(page.locator("body")), expectedBackground);
     const observations = page.getByText("Acceso al estanque cerrado").locator("..");
-    assert.deepEqual(await background(observations), [255, 255, 255, 10]);
-    assert.equal(await opacity(/Regular hours:/), "0.9");
-    assert.equal(await opacity(/Last successful check/), "0.8");
+    assert.equal(await background(observations), "rgb(255 255 255 / 10%)");
+    assert.equal(await effectiveOpacity(/Regular hours:/), 0.9);
+    assert.equal(await effectiveOpacity(/Last successful check/), 0.8);
     if (!night && code < 5) {
       const advisory = page.getByRole("link", { name: /@MADRID/ });
-      assert.equal(await opacity(/Official park status may lag/), "0.8");
+      assert.equal(await effectiveOpacity(/Official park status may lag/), 0.8);
       const pill = page.getByText("Closes at 22:00").locator("..");
-      assert.deepEqual(await background(pill), [0, 0, 0, 20]);
-      assert.deepEqual(await background(advisory), [0, 0, 0, 20]);
+      assert.equal(await background(pill), "rgb(0 0 0 / 20%)");
+      assert.equal(await background(advisory), "rgb(0 0 0 / 20%)");
       await advisory.hover();
       await advisory.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
-      assert.deepEqual(await background(advisory), [0, 0, 0, 30]);
+      assert.equal(await background(advisory), "rgb(0 0 0 / 30%)");
       await page.mouse.move(0, 0);
     }
-    await checkText(variant === 3 ? black : white);
+    await assertTextColors(variant === 3 ? black : white);
   }
   await page.context().setOffline(true);
   await page.getByText(/Previous status/).waitFor();
-  assert.deepEqual(await background(page.locator("body")), [127, 140, 141, 100]);
-  await checkText(white, "rgb(17, 17, 17)");
-  assert.equal(await opacity(/Regular hours:/), "1");
-  assert.equal(await opacity(/Last successful check/), "1");
+  assert.equal(await background(page.locator("body")), "rgb(127 140 141 / 100%)");
+  await assertTextColors(white, "rgb(17, 17, 17)");
+  assert.equal(await effectiveOpacity(/Regular hours:/), 1);
+  assert.equal(await effectiveOpacity(/Previous status/), 1);
+  assert.equal(await effectiveOpacity(/Last successful check/), 1);
+  assert.equal(await effectiveOpacity(/Check official site/), 1);
 });
 
 test("the English trailing slash redirects permanently and preserves the query", async t => {
