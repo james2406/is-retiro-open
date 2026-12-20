@@ -15,6 +15,7 @@ export async function servePage(
   template: string,
   localOrigin?: string,
 ) {
+  const requestReceivedAt = Date.now();
   // Only a trusted deployment URL may receive preview credentials. Never use
   // the incoming Host, cookies or forwarded headers for the status request.
   const preview = !localOrigin && process.env.VERCEL_ENV === "preview";
@@ -29,11 +30,10 @@ export async function servePage(
 
   const time = url?.searchParams.get("time");
   const fixedHours = time === "day" || time === "night";
-  const renderedAt = Date.now();
-  const now = new Date(renderedAt);
+  const now = new Date();
   if (fixedHours) now.setUTCHours(time === "day" ? 12 : 1);
   const initialHours = resolveParkHours(now);
-  const props: AppProps = { initialData, locale, initialHours, fixedHours, renderedAt };
+  const props: AppProps = { initialData, locale, initialHours, fixedHours, requestReceivedAt };
   const markup = renderToString(<Providers><App {...props} /></Providers>);
   const { theme } = resolvePrimaryStatus(initialData?.code, initialHours.state);
   const html = pageMetadata(template, initialData, locale, initialHours, siteOrigin)

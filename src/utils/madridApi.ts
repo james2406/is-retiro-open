@@ -4,7 +4,7 @@ import { getStatusType } from "./statusType.js";
 export const STATUS_MAX_AGE_MS = 60_000;
 
 interface StatusRequest {
-  /** Lower bound on server time when polling from a hydrated page. */
+  /** Conservative estimate of server time when polling from a hydrated page. */
   now?: () => number;
   /** Server rendering supplies a trusted site origin and optional preview credentials. */
   origin?: string;

@@ -84,12 +84,18 @@ test("protected preview checks its own deployment and keeps the bypass header se
   assert.ok(html.includes('name="theme-color" content="#1B2A4A"'));
 });
 
+async function startPreview(t) {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  return "http://127.0.0.1:" + server.httpServer.address().port;
+}
+
 async function openPage(t, now = daytime, javaScriptEnabled = true) {
   const browser = await launchChromium();
   t.after(() => browser.close());
   const page = await browser.newPage({ javaScriptEnabled, timezoneId: "America/Los_Angeles" });
   page.setDefaultTimeout(5000);
-  if (javaScriptEnabled) {
+  if (javaScriptEnabled && now !== null) {
     await page.clock.install({ time: now - 1000 });
     await page.clock.pauseAt(now);
   }
@@ -111,6 +117,21 @@ async function openPage(t, now = daytime, javaScriptEnabled = true) {
     return route.fulfill({ path: "dist" + pathname });
   });
   return page;
+}
+
+async function holdScripts(page) {
+  let release;
+  const script = new Promise(resolve => { release = resolve; });
+  await page.route("**/assets/*.js", async route => { await script; await route.fallback(); });
+  return release;
+}
+
+async function waitForNextPoll(t, page) {
+  t.mock.timers.tick(60_000);
+  const poll = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  await page.clock.runFor(60_000);
+  await poll;
+  await page.clock.runFor(100);
 }
 
 async function checkSearchMetadata(page, lang) {
@@ -158,10 +179,9 @@ for (const [path, lang, answer, restriction] of [
       polls.push(route.request().url());
       return route.fulfill({ json: current });
     });
-    let loadScript, sendWeather;
-    const script = new Promise(resolve => { loadScript = resolve; });
+    const loadScript = await holdScripts(page);
+    let sendWeather;
     const weather = new Promise(resolve => { sendWeather = resolve; });
-    await page.route("**/assets/*.js", async route => { await script; await route.fallback(); });
     await page.route("**/api/aemet-warnings*", async route => {
       await weather;
       await route.fulfill({ json: { hasActiveWarning: true } });
@@ -217,15 +237,59 @@ for (const [path, lang, answer, restriction] of [
   });
 }
 
+test("the server's status request counts only once toward the age at hydration", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const cached = { ...reading(3), updated_at: new Date(daytime - 57_000).toISOString() };
+  const origin = await serve(t, async () => {
+    t.mock.timers.tick(2_000);
+    return Response.json(cached);
+  });
+  const page = await openPage(t);
+  const release = await holdScripts(page);
+  let polls = 0;
+  await page.route("**/api/status", route => { polls++; return route.fulfill({ json: cached }); });
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await page.goto(origin + "/en", { waitUntil: "commit" });
+  await page.clock.runFor(2_000); // The same two seconds elapsed on the device.
+  release();
+  await page.locator("iframe").waitFor({ state: "attached" });
+  await page.clock.runFor(100);
+  assert.equal(polls, 0);
+  assert.equal(await page.getByRole("status").locator("time").getAttribute("datetime"), cached.updated_at);
+});
+
+test("a reading can expire before the first HTML byte arrives", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const cached = { ...reading(3), updated_at: new Date(daytime - 59_000).toISOString() };
+  const origin = await serve(t, async () => Response.json(cached));
+  // Keep the browser's real navigation timing while delaying delivery of the rendered HTML.
+  const page = await openPage(t, null);
+  await page.route("**/en", async route => {
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    t.mock.timers.tick(1200);
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  await page.route("**/api/status", route => route.fulfill({ json: reading(6) }));
+  const recheck = page.waitForResponse("**/api/status");
+  const response = await page.goto(origin + "/en");
+  assert.ok((await response.text()).includes(">OPEN*</h1>"));
+  await recheck;
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "CLOSED" }).waitFor();
+  assert.equal(await status.locator("time").getAttribute("datetime"), new Date(daytime + 1200).toISOString());
+});
+
 test("a reading that expires while scripts load is rechecked on hydration", async t => {
   process.env.VERCEL_ENV = "production";
   t.mock.timers.enable({ apis: ["Date"], now: daytime });
   const cached = { ...reading(3), updated_at: new Date(daytime - 50_000).toISOString() };
   const origin = await serve(t, async () => Response.json(cached));
   const page = await openPage(t, daytime - 300_000); // A slow device clock must not hide expiry.
-  let release;
-  const script = new Promise(resolve => { release = resolve; });
-  await page.route("**/assets/*.js", async route => { await script; await route.fallback(); });
+  const release = await holdScripts(page);
   await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
   let checks = 0;
   await page.route("**/api/status", route => route.fulfill({ json: ++checks === 1 ? cached : reading(6) }));
@@ -242,11 +306,7 @@ test("a reading that expires while scripts load is rechecked on hydration", asyn
   // The repeated cached response is now 80 seconds old.
   await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
   assert.equal(checks, 1);
-  t.mock.timers.tick(60_000);
-  const retry = page.waitForResponse("**/api/status");
-  await page.clock.runFor(60_000);
-  await retry;
-  await page.clock.runFor(100);
+  await waitForNextPoll(t, page);
   await status.getByRole("heading", { name: "CLOSED" }).waitFor();
   assert.equal(checks, 2);
 });
@@ -362,9 +422,7 @@ test("social descriptions date the cached check in Madrid, even across a closing
 
 test("social cards match the initial status and serve localized PNGs", async t => {
   process.env.VERCEL_ENV = "preview";
-  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
-  t.after(() => server.close());
-  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const origin = await startPreview(t);
   const open = ["ABIERTO", "OPEN"];
   const restricted = ["ABIERTO*", "OPEN*"];
   const closed = ["CERRADO", "CLOSED"];
@@ -418,9 +476,7 @@ test("social cards match the initial status and serve localized PNGs", async t =
 });
 
 test("the legacy URL redirects to the current reading and propagates outages", async t => {
-  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
-  t.after(() => server.close());
-  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const origin = await startPreview(t);
   const legacy = origin + "/status.json";
   const redirect = await request(legacy, { redirect: "manual" });
   assert.equal(redirect.status, 308);
@@ -468,11 +524,7 @@ test("an expired API reading stays unavailable through startup until a new check
   const status = page.getByRole("status");
   assert.equal(await status.getByRole("heading").innerText(), "Status unavailable");
   assert.equal(checks, 1);
-  t.mock.timers.tick(60_000);
-  const retry = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
-  await page.clock.runFor(60_000);
-  await retry;
-  await page.clock.runFor(100);
+  await waitForNextPoll(t, page);
   assert.equal(await status.getByRole("heading").innerText(), "OPEN*");
   assert.equal(checks, 2);
 });
@@ -535,9 +587,7 @@ test("secondary status text and links meet 4.5:1 contrast across themes and hist
 
 test("the English trailing slash redirects permanently and preserves the query", async t => {
   process.env.VERCEL_ENV = "preview";
-  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
-  t.after(() => server.close());
-  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const origin = await startPreview(t);
   const redirect = await request(origin + "/en/?code=3&time=day", { redirect: "manual" });
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get("location"), "/en?code=3&time=day");

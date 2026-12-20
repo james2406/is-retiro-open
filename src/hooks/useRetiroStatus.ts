@@ -5,14 +5,14 @@ import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 
 const queryKey = ["retiroStatus"];
 
-export function useRetiroStatus(initialData: RetiroStatus | null, renderedAt?: number) {
+export function useRetiroStatus(initialData: RetiroStatus | null, requestReceivedAt?: number) {
   const [serverNow] = useState(() => {
-    if (renderedAt === undefined || typeof window === "undefined") return Date.now;
-    // Include HTML transfer and script loading without comparing device and server clocks.
-    // Fall back to navigation start if the browser supplies no first-byte timing.
+    if (requestReceivedAt === undefined || typeof window === "undefined") return Date.now;
+    // Pair receipt on the server with the browser's request start. This counts
+    // delivery and script loading, erring early by the outbound network delay.
     const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    const start = navigation?.responseStart ?? 0;
-    return () => renderedAt + (performance.now() - start);
+    const start = navigation?.requestStart ?? 0;
+    return () => requestReceivedAt + (performance.now() - start);
   });
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({

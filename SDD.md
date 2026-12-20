@@ -52,10 +52,12 @@ graph LR
   `VERCEL_AUTOMATION_BYPASS_SECRET` for the status request.
 - The renderer rejects a last successful check older than 60 seconds. It
   serves unavailable HTML and social metadata and the browser retries on
-  hydration. The browser estimates server time from the render timestamp and
-  elapsed time since the first response byte. This includes script loading
-  time and avoids relying on the device clock. If the reading expires before
-  hydration, the browser immediately rechecks it.
+  hydration. The browser estimates server time by adding elapsed time since
+  the browser sent the page request to the server's receipt timestamp.
+  This counts response delivery and script loading without relying on the
+  device clock. It can recheck early by the time the request took to reach
+  the server. If request timing is missing, it counts from navigation start.
+  If the reading expires before hydration, the browser immediately rechecks it.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and
   recheck on reconnect. A change just after a successful check can take

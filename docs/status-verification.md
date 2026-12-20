@@ -205,7 +205,8 @@ The old API returned 500 in all three probes. Even successful responses could
 be cached for five minutes and served stale during revalidation. Open runtime
 tabs reject readings older than 60 seconds.
 
-If static rendering is unavoidable, retain the compatible API and 308. Restore
+**Emergency exception only.** If static rendering is unavoidable, retain
+the compatible API and 308. Restore
 the prerender build and `.github/workflows/rebuild.yml` on the default branch.
 Write the build snapshot to a separate path and update the workflow to read
 it. The original comparison treats a 308 as a missing snapshot and rebuilds
