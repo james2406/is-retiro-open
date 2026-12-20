@@ -31,16 +31,16 @@ export interface WeatherWarningSignal {
 export interface StatusTheme {
   bgColor: string;
   textColor: string;
-  detailColor: string;
+  detailColor?: string;
 }
 
 export const STATUS_THEMES: Record<StatusCode, StatusTheme> = {
-  1: { bgColor: "#2ECC71", textColor: "#FFFFFF", detailColor: "#111111" },
-  2: { bgColor: "#3498DB", textColor: "#FFFFFF", detailColor: "#111111" },
-  3: { bgColor: "#F1C40F", textColor: "#000000", detailColor: "#111111" },
-  4: { bgColor: "#E67E22", textColor: "#FFFFFF", detailColor: "#111111" },
-  5: { bgColor: "#C0392B", textColor: "#FFFFFF", detailColor: "#FFFFFF" },
-  6: { bgColor: "#C0392B", textColor: "#FFFFFF", detailColor: "#FFFFFF" },
+  1: { bgColor: "#2ECC71", textColor: "#FFFFFF" },
+  2: { bgColor: "#3498DB", textColor: "#FFFFFF" },
+  3: { bgColor: "#F1C40F", textColor: "#000000" },
+  4: { bgColor: "#E67E22", textColor: "#FFFFFF" },
+  5: { bgColor: "#C0392B", textColor: "#FFFFFF" },
+  6: { bgColor: "#C0392B", textColor: "#FFFFFF" },
 };
 
 export const ERROR_THEME: StatusTheme = {
@@ -52,5 +52,4 @@ export const ERROR_THEME: StatusTheme = {
 export const NIGHT_THEME: StatusTheme = {
   bgColor: "#1B2A4A",
   textColor: "#FFFFFF",
-  detailColor: "#FFFFFF",
 };

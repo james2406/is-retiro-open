@@ -647,60 +647,85 @@ test("an expired API reading stays unavailable through startup until a new check
   assert.equal(checks, 2);
 });
 
-test("secondary status text and links meet 4.5:1 contrast across themes and history", async t => {
+test("status pages preserve the original palette and dark unavailable details", async t => {
   process.env.VERCEL_ENV = "preview";
   process.env.VERCEL_URL = "fixture.vercel.app";
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const closingSoon = Date.parse("2026-01-15T20:30:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: closingSoon });
   let code;
   const origin = await serve(t, async () => Response.json({
     ...reading(code, "Acceso al estanque cerrado"), incidents: "14:00 a 20:00",
     source_updated_at: "15/01/2026", reopening_guidance: code === 5 ? 2 : undefined,
   }));
-  const page = await openPage(t);
+  const page = await openPage(t, { now: closingSoon });
   await page.route("**/api/aemet-warnings*", route => route.fulfill({ json: { hasActiveWarning: true } }));
-  async function checkContrast() {
-    const failures = await page.locator("main p, main a, main time, main span").evaluateAll(elements => {
-      // Composite CSS colors and opacity over the rendered theme, including tinted panels.
-      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      function luminance() {
-        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
-          const c = byte / 255;
-          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      }
-      return elements.flatMap(el => {
-        const styles = [];
-        for (let node = el; node; node = node.parentElement) styles.unshift(getComputedStyle(node));
-        ctx.globalAlpha = 1;
-        for (const style of styles) {
-          ctx.fillStyle = style.backgroundColor;
-          ctx.fillRect(0, 0, 1, 1);
-          ctx.globalAlpha *= Number(style.opacity);
-        }
-        const bg = luminance();
-        ctx.fillStyle = getComputedStyle(el).color;
-        ctx.fillRect(0, 0, 1, 1);
-        const fg = luminance();
-        const ratio = (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
-        return ratio >= 4.5 ? [] : [[el.innerText, ratio]];
-      });
-    });
-    assert.deepEqual(failures, []);
+  // The original palette intentionally allows some text below 4.5:1 contrast.
+  const white = "rgb(255, 255, 255)";
+  const black = "rgb(0, 0, 0)";
+  async function assertTextColors(primaryColor, detailColor = primaryColor) {
+    const colors = selector => page.locator(selector).evaluateAll(elements =>
+      [...new Set(elements.map(el => getComputedStyle(el).color))]
+    );
+    assert.deepEqual(await colors("header h2, main h1, footer p, footer a"), [primaryColor]);
+    assert.deepEqual(await colors("main p, main a, main time, main span"), [detailColor]);
   }
-  for (const variant of [1, 2, 3, 4, 5, 6, "night"]) {
+
+  const effectiveOpacity = text => page.getByText(text).evaluate(el => {
+    let opacity = 1;
+    for (let node = el; node; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+    return opacity;
+  });
+
+  // Normalize translucent CSS colours to sRGB before comparing them.
+  const background = locator => locator.evaluate(el => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.fillStyle = getComputedStyle(el).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return `rgb(${r} ${g} ${b} / ${Math.round(a / 255 * 100)}%)`;
+  });
+
+  const themes = [
+    [1, "rgb(46 204 113 / 100%)"], [2, "rgb(52 152 219 / 100%)"],
+    [3, "rgb(241 196 15 / 100%)"], [4, "rgb(230 126 34 / 100%)"],
+    [5, "rgb(192 57 43 / 100%)"], [6, "rgb(192 57 43 / 100%)"],
+    ["night", "rgb(27 42 74 / 100%)"],
+  ];
+  for (const [variant, expectedBackground] of themes) {
     const night = variant === "night";
-    code = night ? 1 : variant;
+    code = night ? 3 : variant;
     const weatherDone = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/aemet-warnings"));
-    await page.goto(origin + "/en?time=" + (night ? "night" : "day"));
+    await page.goto(origin + "/en" + (night ? "?time=night" : ""));
     await weatherDone;
     await page.clock.runFor(100);
-    if (!night && code < 5) await page.getByText(/@MADRID/).waitFor();
-    await checkContrast();
+    assert.equal(await background(page.locator("body")), expectedBackground);
+    const observations = page.getByText("Acceso al estanque cerrado").locator("..");
+    assert.equal(await background(observations), "rgb(255 255 255 / 10%)");
+    assert.equal(await effectiveOpacity(/Regular hours:/), 0.9);
+    assert.equal(await effectiveOpacity(/Last successful check/), 0.8);
+    if (!night && code < 5) {
+      const advisory = page.getByRole("link", { name: /@MADRID/ });
+      assert.equal(await effectiveOpacity(/Official park status may lag/), 0.8);
+      const pill = page.getByText("Closes at 22:00").locator("..");
+      assert.equal(await background(pill), "rgb(0 0 0 / 20%)");
+      assert.equal(await background(advisory), "rgb(0 0 0 / 20%)");
+      await advisory.hover();
+      await advisory.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+      assert.equal(await background(advisory), "rgb(0 0 0 / 30%)");
+      await page.mouse.move(0, 0);
+    }
+    await assertTextColors(variant === 3 ? black : white);
   }
   await page.context().setOffline(true);
   await page.getByText(/Previous status/).waitFor();
-  await checkContrast();
+  assert.equal(await background(page.locator("body")), "rgb(127 140 141 / 100%)");
+  await assertTextColors(white, "rgb(17, 17, 17)");
+  assert.equal(await effectiveOpacity(/Regular hours:/), 1);
+  assert.equal(await effectiveOpacity(/Previous status/), 1);
+  assert.equal(await effectiveOpacity(/Last successful check/), 1);
+  assert.equal(await effectiveOpacity(/Check official site/), 1);
 });
 
 test("the English trailing slash redirects permanently and preserves the query", async t => {
