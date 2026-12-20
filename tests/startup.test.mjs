@@ -263,14 +263,24 @@ test("municipal text stays literal across server rendering and hydration", async
   assert.ok((await page.getByRole("status").innerText()).includes(observation));
 });
 
-test("without JavaScript, unavailable pages still offer hours and the official source", async t => {
+test("without JavaScript, both pages track new readings and show hours and an official link on failure", async t => {
   process.env.VERCEL_ENV = "production";
   t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  const origin = await serve(t, async () => new Response(null, { status: 502 }));
+  let code;
+  const origin = await serve(t, async () =>
+    code ? Response.json(reading(code)) : new Response(null, { status: 502 }));
   const page = await openPage(t, daytime, false);
   for (const [path, text] of [["/", "Estado no disponible"], ["/en", "Status unavailable"]]) {
-    await page.goto(origin + path);
     const status = page.getByRole("status");
+    code = 3;
+    await page.goto(origin + path);
+    await checkSearchMetadata(page, path === "/" ? "es" : "en");
+    assert.equal(await status.getByRole("heading").innerText(), path === "/" ? "ABIERTO*" : "OPEN*");
+    code = 6;
+    await page.reload();
+    assert.equal(await status.getByRole("heading").innerText(), path === "/" ? "CERRADO" : "CLOSED");
+    code = null;
+    await page.reload();
     assert.ok(await status.getByRole("heading", { name: text }).isVisible());
     assert.match(await status.innerText(), /06:00 – 22:00/);
     assert.match(await status.getByRole("link").getAttribute("href"), /^https:\/\/www\.madrid\.es\//);

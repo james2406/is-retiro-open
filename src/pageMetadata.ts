@@ -87,7 +87,7 @@ export function pageMetadata(
   const schemaCloses = parkHours.closeTime === "00:00" ? "23:59" : parkHours.closeTime;
   const code = data?.code;
   const canonicalUrl = locale === "es" ? SITE_URL : `${SITE_URL}/${locale}`;
-  const ogImage = code ? `${SITE_URL}/og/${locale}-${code}.png` : "" ;
+  const ogImage = code ? `${SITE_URL}/og/${locale}-${code}.png` : "";
   const ogLocaleAlternate =
     locale === "es" ? OG_LOCALES.en : OG_LOCALES.es;
 

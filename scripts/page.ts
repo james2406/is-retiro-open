@@ -1,4 +1,4 @@
-import template from "../dist/index.html";
+import template from "../dist/index.html?raw";
 import { servePage } from "../src/entry-server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Locale } from "../src/i18n";
