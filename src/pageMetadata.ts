@@ -1,4 +1,7 @@
-import type { Locale } from "./i18n";
+import { checkTime } from "./utils/checkTime";
+import { getTranslations, type Locale } from "./i18n";
+import { socialImage, type SocialVariant } from "./socialImage";
+import { resolvePrimaryStatus } from "./utils/primaryStatus";
 import type { RetiroStatus } from "./types";
 import type { ParkHoursInfo } from "./utils/parkHours";
 
@@ -13,18 +16,17 @@ const META_DESCRIPTIONS: Record<Locale, string> = {
   en: "Is Retiro Park open right now? Check the live status, today's opening hours and what time Retiro Park in Madrid closes, with official city data.",
 };
 
-// Open Graph status text (matches i18n.ts status.big values)
-const OG_STATUS: Record<number, Record<Locale, string>> = {
-  1: { es: "ABIERTO", en: "OPEN" },
-  2: { es: "ABIERTO*", en: "OPEN*" },
-  3: { es: "ABIERTO*", en: "OPEN*" },
-  4: { es: "ABIERTO*", en: "OPEN*" },
-  5: { es: "CERRADO", en: "CLOSED" },
-  6: { es: "CERRADO", en: "CLOSED" },
+// Open Graph descriptions
+const ALERT_CLOSURE = {
+  es: "El Retiro está cerrado por alerta meteorológica.",
+  en: "Retiro Park is closed due to a weather warning.",
 };
 
-// Open Graph descriptions
-const OG_DESCRIPTIONS: Record<number, Record<Locale, string>> = {
+const OG_DESCRIPTIONS: Record<Exclude<SocialVariant, "unavailable">, Record<Locale, string>> = {
+  night: {
+    es: "El Retiro está cerrado por horario nocturno.",
+    en: "Retiro Park is closed for the night.",
+  },
   1: { es: "El Retiro está abierto.", en: "Retiro Park is open." },
   2: {
     es: "El Retiro está abierto con incidencias.",
@@ -38,8 +40,8 @@ const OG_DESCRIPTIONS: Record<number, Record<Locale, string>> = {
     es: "El Retiro tiene acceso restringido.",
     en: "Retiro Park has restricted access.",
   },
-  5: { es: "El Retiro está cerrado.", en: "Retiro Park is closed." },
-  6: { es: "El Retiro está cerrado.", en: "Retiro Park is closed." },
+  5: ALERT_CLOSURE,
+  6: ALERT_CLOSURE,
 };
 
 const OG_TITLES: Record<Locale, string> = {
@@ -85,9 +87,16 @@ export function pageMetadata(
   parkHours: ParkHoursInfo,
 ) {
   const schemaCloses = parkHours.closeTime === "00:00" ? "23:59" : parkHours.closeTime;
-  const code = data?.code;
   const canonicalUrl = locale === "es" ? SITE_URL : `${SITE_URL}/${locale}`;
-  const ogImage = code ? `${SITE_URL}/og/${locale}-${code}.png` : "";
+  const t = getTranslations(locale);
+  const { mode } = resolvePrimaryStatus(data?.code, parkHours.state);
+  const variant = mode === "official" ? data?.code ?? "unavailable" : mode;
+  const ogImage = `${SITE_URL}/og/${locale}-${variant}.png`;
+  const image = socialImage(variant, t);
+  const alt = [t.headerTitle, image.headline, image.subtitle].filter(Boolean).join(" ");
+  const description = data && variant !== "unavailable"
+    ? `${OG_DESCRIPTIONS[variant][locale]} ${t.lastChecked} · ${checkTime.format(new Date(data.updated_at))}`
+    : `${t.unavailable.big}. ${t.unavailable.description}`;
   const ogLocaleAlternate =
     locale === "es" ? OG_LOCALES.en : OG_LOCALES.es;
 
@@ -137,21 +146,15 @@ export function pageMetadata(
     .replaceAll("__OG_URL__", canonicalUrl)
     .replaceAll("__OG_TITLE__", OG_TITLES[locale])
     .replaceAll("__OG_SITE_NAME__", OG_SITE_NAMES[locale])
-    .replaceAll("__OG_DESCRIPTION__", code ? OG_DESCRIPTIONS[code][locale] : META_DESCRIPTIONS[locale])
+    .replaceAll("__OG_DESCRIPTION__", description)
     .replaceAll("__OG_IMAGE__", ogImage)
-    .replaceAll(
-      "__OG_IMAGE_ALT__",
-      `${OG_TITLES[locale]} ${code ? OG_STATUS[code][locale] : ""}`
-    )
+    .replaceAll("__OG_IMAGE_ALT__", alt)
     .replaceAll("__OG_LOCALE__", OG_LOCALES[locale])
     .replaceAll("__OG_LOCALE_ALTERNATE__", ogLocaleAlternate)
     .replaceAll("__TWITTER_TITLE__", OG_TITLES[locale])
-    .replaceAll("__TWITTER_DESCRIPTION__", code ? OG_DESCRIPTIONS[code][locale] : META_DESCRIPTIONS[locale])
+    .replaceAll("__TWITTER_DESCRIPTION__", description)
     .replaceAll("__TWITTER_IMAGE__", ogImage)
-    .replaceAll(
-      "__TWITTER_IMAGE_ALT__",
-      `${OG_TITLES[locale]} ${code ? OG_STATUS[code][locale] : ""}`
-    )
+    .replaceAll("__TWITTER_IMAGE_ALT__", alt)
     .replaceAll("__JSON_LD__", jsonLd);
 
 }

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
+import { createCanvas, loadImage } from "canvas";
+import { preview } from "vite";
 import { chromium } from "playwright";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -285,5 +287,87 @@ test("without JavaScript, both pages track new readings and show hours and an of
     assert.match(await status.innerText(), /06:00 – 22:00/);
     assert.match(await status.getByRole("link").getAttribute("href"), /^https:\/\/www\.madrid\.es\//);
     assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#7F8C8D");
+  }
+});
+
+function metadata(html) {
+  return Object.fromEntries(Array.from(
+    html.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]*)"/g),
+    ([, key, value]) => [key, value],
+  ));
+}
+
+test("social descriptions date the cached check in Madrid, even across a closing boundary", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-15T21:00:10Z") });
+  const origin = await serve(t, async () => Response.json({
+    ...reading(3), updated_at: "2026-01-15T20:59:50Z", source_updated_at: "14/01/2026",
+  }));
+  for (const [path, label] of [
+    ["/", "Última comprobación (hora de Madrid)"],
+    ["/en", "Last successful check (Madrid time)"],
+  ]) {
+    const meta = metadata(await (await request(origin + path)).text());
+    assert.match(meta["og:image"], /-night\.png$/);
+    for (const name of ["og:description", "twitter:description"]) {
+      assert.ok(meta[name].includes(label + " · 15/01/2026, 21:59"), meta[name]);
+    }
+  }
+});
+
+test("social cards match the initial status and serve localized PNGs", async t => {
+  process.env.VERCEL_ENV = "preview";
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const open = ["ABIERTO", "OPEN"];
+  const restricted = ["ABIERTO*", "OPEN*"];
+  const closed = ["CERRADO", "CLOSED"];
+  const alert = ["alerta meteorológica", "weather warning"];
+  const unavailable = ["Estado no disponible", "Status unavailable"];
+  const cases = [
+    ["code=1&time=day", 1, "2ecc71", open, ["está abierto.", "is open."]],
+    ["code=2&time=day", 2, "3498db", restricted, ["incidencias", "incidents"]],
+    ["code=3&time=day", 3, "f1c40f", restricted, ["precaución", "caution"]],
+    ["code=4&time=day", 4, "e67e22", restricted, ["acceso restringido", "restricted access"]],
+    ["code=5&time=day", 5, "c0392b", closed, alert],
+    ["code=6&time=night", 6, "c0392b", closed, alert],
+    ["code=7&time=night", 6, "c0392b", closed, alert],
+    ["mock=unavailable&time=night", "unavailable", "7f8c8d", unavailable, unavailable],
+    ["code=3&time=night", "night", "1b2a4a", closed, ["horario nocturno", "for the night"]],
+  ];
+  for (const [path, lang, i] of [["/", "es", 0], ["/en", "en", 1]]) {
+    for (const [query, variant, color, answers, details] of cases) {
+      const response = await request(origin + path + "?" + query);
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      const meta = metadata(html);
+      assert.ok(html.includes(">" + answers[i] + "</h1>"));
+      assert.match(meta.description, i ? /today's opening hours/ : /a qué hora cierra hoy/);
+      assert.doesNotMatch(meta.description, /\d\d:\d\d|comprobación|last successful check/i);
+      for (const field of ["description", "image", "image:alt"]) {
+        assert.equal(meta["og:" + field], meta["twitter:" + field]);
+      }
+      const alt = meta["og:image:alt"];
+      assert.ok(alt.includes(answers[i]));
+      assert.equal(alt.includes(i ? "Night hours" : "Horario nocturno"), variant === "night");
+      const description = meta["og:description"];
+      assert.ok(description.includes(details[i]), description);
+      if (variant === "unavailable") {
+        assert.doesNotMatch(description, /\d|comprobación|last successful check|abierto|cerrado|open|closed/i);
+      } else {
+        assert.ok(description.includes(i ? "Last successful check" : "Última comprobación"));
+      }
+
+      assert.equal(meta["og:image"], `${site}/og/${lang}-${variant}.png`);
+      const image = await request(origin + new URL(meta["og:image"]).pathname);
+      assert.equal(image.status, 200);
+      assert.match(image.headers.get("content-type"), /image\/png/);
+      const png = await loadImage(Buffer.from(await image.arrayBuffer()));
+      assert.deepEqual([png.width, png.height], [1200, 630]);
+      const ctx = createCanvas(1, 1).getContext("2d");
+      ctx.drawImage(png, 0, 0);
+      assert.equal(Buffer.from(ctx.getImageData(0, 0, 1, 1).data).toString("hex"), color + "ff");
+    }
   }
 });

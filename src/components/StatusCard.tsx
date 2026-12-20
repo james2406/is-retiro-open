@@ -8,6 +8,7 @@ import {
   resolveClosureAdvisory,
   type ClosureAdvisoryState,
 } from "../utils/closureAdvisory";
+import { checkTime } from "../utils/checkTime";
 import { formatIncidentHours } from "../utils/incidentHours";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 import { resolvePrimaryStatus } from "../utils/primaryStatus";
@@ -19,16 +20,6 @@ interface StatusCardProps {
   parkHours: ParkHoursInfo;
   t: Translations;
 }
-
-const checkTime = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Madrid",
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
 
 function historicalStatus(previous: RetiroStatus, t: Translations) {
   const hours = resolveParkHours(new Date(previous.updated_at));
