@@ -6,63 +6,54 @@ import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
 import { SuruAd } from "./components/SuruAd";
 import { STATUS_THEMES, ERROR_THEME, NIGHT_THEME } from "./types";
-import { detectLocale, getTranslations } from "./i18n";
-import type { StatusCode, RetiroStatus } from "./types";
+import { getTranslations } from "./i18n";
+import type { RetiroStatus } from "./types";
 import type { Locale } from "./i18n";
 import { resolvePrimaryStatus } from "./utils/primaryStatus";
 import { resolveParkHours, type ParkHoursInfo } from "./utils/parkHours";
 
-interface AppProps {
-  initialData?: RetiroStatus | null;
-  initialLocale?: Locale;
-  builtAt?: string;
+export interface AppProps {
+  initialData: RetiroStatus | null;
+  locale: Locale;
+  initialHours: ParkHoursInfo;
+  fixedHours?: boolean;
 }
 
-function useParkHours(): ParkHoursInfo {
-  const [info, setInfo] = useState(() => resolveParkHours());
+export function pageTheme(data: RetiroStatus | null, hours: ParkHoursInfo) {
+  if (!data) return ERROR_THEME;
+  if (hours.state === "closed_for_night" && data.code <= 4) return NIGHT_THEME;
+  return STATUS_THEMES[resolvePrimaryStatus(data.code).themeCode];
+}
+
+function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
+  const [hours, setHours] = useState(initial);
   useEffect(() => {
-    const id = setInterval(() => setInfo(resolveParkHours()), 60_000);
-    return () => clearInterval(id);
-  }, []);
-  return info;
+    if (fixed) return;
+    // Hydrate with the server's schedule, then catch a boundary crossed in
+    // transit. Align future checks to the minute, including after a tab sleeps.
+    let timer: number;
+    function update() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setHours(resolveParkHours(now));
+      timer = window.setTimeout(update, 60_000 - (now.getTime() % 60_000));
+    }
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [fixed]);
+  return hours;
 }
 
-function App({ initialData = null, initialLocale, builtAt }: AppProps) {
-  const [locale, setLocale] = useState<Locale>(initialLocale || "es");
-  const { data, loading, error, isOffline, lastChangedAt, lastCheckedAt } = useRetiroStatus(initialData, builtAt);
+function App({ initialData, locale, initialHours, fixedHours }: AppProps) {
+  const { data, loading, error, isOffline, lastChangedAt, lastCheckedAt } = useRetiroStatus(initialData);
   const weatherWarnings = useWeatherWarnings();
-  const parkHours = useParkHours();
-
-  useEffect(() => {
-    // Only attempt detection if no initial locale was provided (e.g. CSR fallback)
-    // or if we want to support dynamic switching via URL params on top of SSG.
-    // However, for SSG pages at /en or /, the locale is fixed by the path.
-    // We can keep detectLocale() only if initialLocale is missing.
-    if (!initialLocale) {
-      setLocale(detectLocale());
-    }
-  }, [initialLocale]);
-
+  const parkHours = useParkHours(initialHours, fixedHours);
   const t = getTranslations(locale);
-  const primaryStatus = resolvePrimaryStatus(data?.code);
-
-  // Determine current theme for consistent styling
-  let theme;
-  if (loading) {
-    // Use white background during loading
-    theme = { bgColor: "#FFFFFF", textColor: "#000000" };
-  } else if (!data) {
-    // No data available (offline or error state)
-    theme = ERROR_THEME;
-  } else {
-    // We have data (either initial or fetched), so use primary status resolution.
-    theme = STATUS_THEMES[primaryStatus.themeCode as StatusCode] || STATUS_THEMES[1];
-
-    // Nighttime override for codes 1-4 (park physically closed)
-    if (parkHours.state === "closed_for_night" && data.code <= 4) {
-      theme = NIGHT_THEME;
-    }
-  }
+  const theme = pageTheme(data, parkHours);
 
   // Update theme-color meta tag for mobile browsers
   useEffect(() => {

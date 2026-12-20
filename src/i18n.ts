@@ -121,34 +121,6 @@ const translations: Record<Locale, Translations> = {
   },
 };
 
-export function detectLocale(): Locale {
-  // SSR check
-  if (typeof window === "undefined") {
-    return "es"; // Default to Spanish for SSR
-  }
-
-  // 1. Check for injected locale (SSG hydration)
-  if (typeof window !== "undefined" && (window as any).__INITIAL_LOCALE__) {
-    return (window as any).__INITIAL_LOCALE__ as Locale;
-  }
-
-  // 2. Check URL parameter
-  const urlParams = new URLSearchParams(window.location.search);
-  const langParam = urlParams.get("lang");
-  if (langParam === "en" || langParam === "es") {
-    return langParam;
-  }
-
-  // 3. Check browser language
-  const browserLang = navigator.language.toLowerCase();
-  if (browserLang.startsWith("es")) {
-    return "es";
-  }
-
-  // 4. Default to Spanish for all other languages
-  return "es";
-}
-
 export function getTranslations(locale: Locale): Translations {
   return translations[locale];
 }

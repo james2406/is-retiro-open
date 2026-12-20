@@ -166,15 +166,7 @@ export function StatusCard({
             ? `Cerrado por alerta meteorológica (${formattedIncidentHours}).`
             : `Closed due to weather warning (${formattedIncidentHours}).`;
         } else {
-          if (advisoryState === "likely_closed_now") {
-            description = t.likelyClosedNowDescription;
-          } else if (advisoryState === "warning_soon") {
-            description = t.warningSoonDescription;
-          } else if (advisoryState === "closing_later_today") {
-            description = t.closingLaterTodayDescription;
-          } else {
-            description = t.status[code].description;
-          }
+          description = t.status[code].description;
         }
 
         // Madrid observations are published in Spanish; avoid mixed-language blocks in English UI.
@@ -191,11 +183,11 @@ export function StatusCard({
   let advisoryText: string | null = null;
 
   if (advisoryState === "likely_closed_now") {
-    advisoryText = t.likelyClosedNowAlert;
+    advisoryText = `${t.likelyClosedNowDescription} ${t.likelyClosedNowAlert}`;
   } else if (advisoryState === "warning_soon") {
-    advisoryText = t.warningSoonAlert;
+    advisoryText = `${t.warningSoonDescription} ${t.warningSoonAlert}`;
   } else if (advisoryState === "closing_later_today") {
-    advisoryText = t.closingLaterTodayAlert;
+    advisoryText = `${t.closingLaterTodayDescription} ${t.closingLaterTodayAlert}`;
   }
 
   let parkHoursPillText: string | null = null;

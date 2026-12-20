@@ -1,17 +1,43 @@
-import React from "react";
-import ReactDOMServer from "react-dom/server";
-import App from "./App";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { renderToString } from "react-dom/server";
+import App, { pageTheme, type AppProps } from "./App";
 import { Providers } from "./components/Providers";
-import { RetiroStatus } from "./types";
-import { Locale } from "./i18n";
+import type { Locale } from "./i18n";
+import { pageMetadata, serializeForScript, SITE_URL } from "./pageMetadata";
+import { fetchRetiroStatus } from "./utils/madridApi";
+import { resolveParkHours } from "./utils/parkHours";
 
-export function render(data: RetiroStatus | null, locale: Locale) {
-  // We need to inject the data into the app so it renders with content
-  return ReactDOMServer.renderToString(
-    <React.StrictMode>
-      <Providers>
-        <App initialData={data} initialLocale={locale} />
-      </Providers>
-    </React.StrictMode>
-  );
+export async function servePage(
+  req: IncomingMessage,
+  res: ServerResponse,
+  locale: Locale,
+  template: string,
+  localOrigin?: string,
+) {
+  // Only a trusted deployment URL may receive preview credentials. Never use
+  // the incoming Host, cookies or forwarded headers for the status request.
+  const preview = !localOrigin && process.env.VERCEL_ENV === "preview";
+  const secret = preview && process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  const url = localOrigin || preview ? new URL(req.url ?? "/", SITE_URL) : undefined;
+  const initialData = await fetchRetiroStatus({
+    origin: localOrigin ?? (preview ? `https://${process.env.VERCEL_URL}` : SITE_URL),
+    headers: secret ? { "x-vercel-protection-bypass": secret } : undefined,
+    search: url?.search,
+  }).catch(() => null);
+
+  const time = url?.searchParams.get("time");
+  const fixedHours = time === "day" || time === "night";
+  const now = new Date();
+  if (fixedHours) now.setUTCHours(time === "day" ? 12 : 1);
+  const initialHours = resolveParkHours(now);
+  const props: AppProps = { initialData, locale, initialHours, fixedHours };
+  const markup = renderToString(<Providers><App {...props} /></Providers>);
+  const html = pageMetadata(template, initialData, locale, initialHours)
+    .replaceAll("__THEME__", pageTheme(initialData, initialHours).bgColor)
+    .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)}</script>`)
+    .replace("<!--app-html-->", () => markup);
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(req.method === "HEAD" ? undefined : html);
 }
