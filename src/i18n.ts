@@ -2,7 +2,6 @@ export type Locale = "es" | "en";
 
 export interface Translations {
   headerTitle: string;
-  loading: string;
   statusUpdated: string;
   lastChecked: string;
   yesterday: string;
@@ -30,14 +29,14 @@ export interface Translations {
     5: { big: string; description: string };
     6: { big: string; description: string };
   };
-  error: { big: string; description: string };
-  offline: { big: string; description: string };
+  previousStatus: string;
+  previousCheck: string;
+  unavailable: { big: string; description: string };
 }
 
 const translations: Record<Locale, Translations> = {
   es: {
     headerTitle: "¿Está abierto el Retiro?",
-    loading: "Cargando...",
     statusUpdated: "Estado oficial desde las",
     lastChecked: "Comprobado",
     yesterday: " de ayer",
@@ -74,12 +73,15 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
       6: { big: "CERRADO", description: "Cerrado por alerta meteorológica." },
     },
-    error: { big: "?", description: "Error obteniendo datos." },
-    offline: { big: "?", description: "Sin conexión." },
+    previousStatus: "Estado anterior",
+    previousCheck: "Última comprobación correcta (hora de Madrid)",
+    unavailable: {
+      big: "Estado no disponible",
+      description: "No se ha podido comprobar el estado actual del parque.",
+    },
   },
   en: {
     headerTitle: "Is Retiro Open?",
-    loading: "Loading...",
     statusUpdated: "Official status as of",
     lastChecked: "Checked",
     yesterday: " yesterday",
@@ -116,8 +118,12 @@ const translations: Record<Locale, Translations> = {
       5: { big: "CLOSED", description: "Closed due to weather warning." },
       6: { big: "CLOSED", description: "Closed due to weather warning." },
     },
-    error: { big: "?", description: "Error fetching data." },
-    offline: { big: "?", description: "No internet connection." },
+    previousStatus: "Previous status",
+    previousCheck: "Last successful check (Madrid time)",
+    unavailable: {
+      big: "Status unavailable",
+      description: "We couldn’t verify the current park status.",
+    },
   },
 };
 

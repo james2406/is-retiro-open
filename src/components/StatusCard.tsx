@@ -18,9 +18,7 @@ import { resolvePrimaryStatus } from "../utils/primaryStatus";
 
 interface StatusCardProps {
   data: RetiroStatus | null;
-  loading: boolean;
-  error: string | null;
-  isOffline: boolean;
+  previous: RetiroStatus | null;
   weatherWarnings: WeatherWarningSignal;
   parkHours: ParkHoursInfo;
   lastChangedAt: string | null;
@@ -101,9 +99,7 @@ function formatLastChanged(
 
 export function StatusCard({
   data,
-  loading,
-  error,
-  isOffline,
+  previous,
   weatherWarnings,
   parkHours,
   lastChangedAt,
@@ -118,73 +114,60 @@ export function StatusCard({
   let advisoryState: ClosureAdvisoryState = "none";
   const isSpanish = t.headerTitle.startsWith("¿");
 
-  if (isOffline && !data) { // Only show offline error if we have NO data
+  if (!data) {
     theme = ERROR_THEME;
-    bigText = t.offline.big;
-    description = t.offline.description;
-  } else if (error && !data) { // Only show error if we have NO data
-    theme = ERROR_THEME;
-    bigText = t.error.big;
-    description = t.error.description;
+    bigText = t.unavailable.big;
+    description = t.unavailable.description;
   } else {
-    // We have data, show it (even if technically offline/error in background)
-    // Fallback if data is null (shouldn't happen here due to logic, but for TS)
-    if (data) {
-      const code = data.code as StatusCode;
-      const advisory = resolveClosureAdvisory(code, weatherWarnings);
-      advisoryState = advisory.state;
-      const primaryStatus = resolvePrimaryStatus(code);
-      theme = STATUS_THEMES[primaryStatus.themeCode] || STATUS_THEMES[1];
+    const code = data.code as StatusCode;
+    const advisory = resolveClosureAdvisory(code, weatherWarnings);
+    advisoryState = advisory.state;
+    const primaryStatus = resolvePrimaryStatus(code);
+    theme = STATUS_THEMES[primaryStatus.themeCode] || STATUS_THEMES[1];
 
-      // Nighttime override: codes 1-4 show as closed with navy theme
-      if (parkHours.state === "closed_for_night" && code <= 4) {
-        theme = NIGHT_THEME;
-        bigText = t.status[5].big; // "CERRADO" / "CLOSED"
-        description = t.parkHoursClosedForNight;
-        // Suppress weather advisories and observations — park is physically closed
-        advisoryState = "none";
-      } else {
-        bigText = t.status[code].big;
-        // Add an asterisk when code 1 has a warning advisory.
-        // Codes 2-4 already include asterisks in translations.
-        if (
-          (
-            advisoryState === "likely_closed_now" ||
-            advisoryState === "warning_soon" ||
-            advisoryState === "closing_later_today"
-          ) &&
-          code === 1
-        ) {
-          bigText = bigText + "*";
-        }
-
-        // Build description, integrating incident hours if present
-        if (data.incidents && data.code >= 5) {
-          // Treat both closing (5) and closed (6) as closed
-          const formattedIncidentHours = formatIncidentHours(data.incidents);
-          description = isSpanish
-            ? `Cerrado por alerta meteorológica (${formattedIncidentHours}).`
-            : `Closed due to weather warning (${formattedIncidentHours}).`;
-        } else {
-          if (advisoryState === "likely_closed_now") {
-            description = t.likelyClosedNowDescription;
-          } else if (advisoryState === "warning_soon") {
-            description = t.warningSoonDescription;
-          } else if (advisoryState === "closing_later_today") {
-            description = t.closingLaterTodayDescription;
-          } else {
-            description = t.status[code].description;
-          }
-        }
-
-        // Madrid observations are published in Spanish; avoid mixed-language blocks in English UI.
-        showObservations = isSpanish && !!data.observations && data.code === 2;
-      }
+    // Nighttime override: codes 1-4 show as closed with navy theme
+    if (parkHours.state === "closed_for_night" && code <= 4) {
+      theme = NIGHT_THEME;
+      bigText = t.status[5].big; // "CERRADO" / "CLOSED"
+      description = t.parkHoursClosedForNight;
+      // Suppress weather advisories and observations — park is physically closed
+      advisoryState = "none";
     } else {
-      // Fallback for safety (should be covered by loading/error blocks)
-      theme = ERROR_THEME;
-      bigText = "";
-      description = "";
+      bigText = t.status[code].big;
+      // Add an asterisk when code 1 has a warning advisory.
+      // Codes 2-4 already include asterisks in translations.
+      if (
+        (
+          advisoryState === "likely_closed_now" ||
+          advisoryState === "warning_soon" ||
+          advisoryState === "closing_later_today"
+        ) &&
+        code === 1
+      ) {
+        bigText = bigText + "*";
+      }
+
+      // Build description, integrating incident hours if present
+      if (data.incidents && data.code >= 5) {
+        // Treat both closing (5) and closed (6) as closed
+        const formattedIncidentHours = formatIncidentHours(data.incidents);
+        description = isSpanish
+          ? `Cerrado por alerta meteorológica (${formattedIncidentHours}).`
+          : `Closed due to weather warning (${formattedIncidentHours}).`;
+      } else {
+        if (advisoryState === "likely_closed_now") {
+          description = t.likelyClosedNowDescription;
+        } else if (advisoryState === "warning_soon") {
+          description = t.warningSoonDescription;
+        } else if (advisoryState === "closing_later_today") {
+          description = t.closingLaterTodayDescription;
+        } else {
+          description = t.status[code].description;
+        }
+      }
+
+      // Madrid observations are published in Spanish; avoid mixed-language blocks in English UI.
+      showObservations = isSpanish && !!data.observations && data.code === 2;
     }
   }
 
@@ -226,19 +209,14 @@ export function StatusCard({
   return (
     <main
       className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:p-8"
-      role="status"
-      aria-live="polite"
     >
-      {loading ? (
-        <p className="text-xl sm:text-2xl font-medium" style={{ color: "#000000" }}>
-          {t.loading}
-        </p>
-      ) : (
-        // data-nosnippet keeps this time-sensitive status out of Google search
-        // snippets so they fall back to the evergreen meta description rather than
-        // caching a stale "CERRADO"/"ABIERTO" from the last crawl.
+        {/* data-nosnippet keeps this time-sensitive status out of Google search
+           snippets so they fall back to the evergreen meta description rather than
+           caching a stale "CERRADO"/"ABIERTO" from the last crawl. */}
         <div
           className="flex flex-col items-center text-center max-w-2xl"
+          role="status"
+          aria-live="polite"
           data-nosnippet
         >
           {/* Big Status Text */}
@@ -246,7 +224,7 @@ export function StatusCard({
             className="font-black leading-none tracking-tighter text-center w-full"
             style={{
               color: theme.textColor,
-              fontSize: "clamp(3.5rem, 18vw, 10rem)",
+              fontSize: data ? "clamp(3.5rem, 18vw, 10rem)" : "clamp(2rem, 12vw, 5rem)",
               minWidth: "min(90vw, 800px)",
             }}
           >
@@ -260,14 +238,10 @@ export function StatusCard({
           >
             <p className="text-xl sm:text-2xl font-medium">{description}</p>
 
-            {/* Regular hours - always visible once we have a status, so the
-                "what time does Retiro close?" intent is always answered. */}
-            {data && (
-              <p className="flex items-center gap-1.5 text-base sm:text-lg font-medium opacity-90">
-                <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                {parkHoursRegularText}
-              </p>
-            )}
+            <p className="flex items-center gap-1.5 text-base sm:text-lg font-medium opacity-90">
+              <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {parkHoursRegularText}
+            </p>
 
             {/* Observations (Code 2) */}
             {showObservations && data?.observations && (
@@ -279,9 +253,9 @@ export function StatusCard({
           </div>
 
           {/* Error link to official site */}
-          {(error || isOffline) && (
+          {!data && (
             <a
-              href="https://www.madrid.es/portales/munimadrid/es/Inicio/El-Ayuntamiento/Parques-y-jardines/Parque-de-El-Retiro"
+              href="https://www.madrid.es/portales/munimadrid/es/Estado-de-cierre-y-apertura-de-algunos-parques-en-Madrid/?vgnextchannel=4c18253045318710VgnVCM2000001f4a900aRCRD&vgnextoid=51c3fb4f3f2cc710VgnVCM1000001d4a900aRCRD"
               target="_blank"
               rel="noopener noreferrer"
               className="mt-6 underline text-lg hover:opacity-80"
@@ -347,7 +321,23 @@ export function StatusCard({
             </p>
           )}
         </div>
-      )}
+
+        {/* Keep history accessible without announcing an old answer as current. */}
+        {previous && (
+          <aside data-nosnippet className="mt-6 text-center" style={{ color: theme.textColor }}>
+            <p className="font-semibold">{t.previousStatus} · {t.status[previous.code].big}</p>
+            <p>
+              {t.previousCheck}{" "}
+              <time dateTime={previous.updated_at}>
+                {new Date(previous.updated_at).toLocaleString(isSpanish ? "es-ES" : "en-GB", {
+                  timeZone: "Europe/Madrid",
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </time>
+            </p>
+          </aside>
+        )}
     </main>
   );
 }

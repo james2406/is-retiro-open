@@ -29,7 +29,7 @@ function useParkHours(): ParkHoursInfo {
 
 function App({ initialData = null, initialLocale, builtAt }: AppProps) {
   const [locale, setLocale] = useState<Locale>(initialLocale || "es");
-  const { data, loading, error, isOffline, lastChangedAt, lastCheckedAt } = useRetiroStatus(initialData, builtAt);
+  const { data, previous, lastChangedAt, lastCheckedAt } = useRetiroStatus(initialData, builtAt);
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours();
 
@@ -48,10 +48,7 @@ function App({ initialData = null, initialLocale, builtAt }: AppProps) {
 
   // Determine current theme for consistent styling
   let theme;
-  if (loading) {
-    // Use white background during loading
-    theme = { bgColor: "#FFFFFF", textColor: "#000000" };
-  } else if (!data) {
+  if (!data) {
     // No data available (offline or error state)
     theme = ERROR_THEME;
   } else {
@@ -97,9 +94,7 @@ function App({ initialData = null, initialLocale, builtAt }: AppProps) {
         {/* Main Status Card */}
         <StatusCard
           data={data}
-          loading={loading}
-          error={error}
-          isOffline={isOffline}
+          previous={previous}
           weatherWarnings={weatherWarnings}
           parkHours={parkHours}
           lastChangedAt={lastChangedAt}
