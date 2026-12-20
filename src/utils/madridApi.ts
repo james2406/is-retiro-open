@@ -1,6 +1,11 @@
 import type { RetiroStatus } from "../types.js";
+import { getStatusType } from "./statusType.js";
+
+export const STATUS_MAX_AGE_MS = 60_000;
 
 interface StatusRequest {
+  /** Lower bound on server time when polling from a hydrated page. */
+  now?: () => number;
   /** Server rendering supplies a trusted site origin and optional preview credentials. */
   origin?: string;
   headers?: HeadersInit;
@@ -12,7 +17,7 @@ function isReading(value: unknown): value is RetiroStatus {
   const reading = value as Partial<RetiroStatus>;
   const { code, updated_at, reopening_guidance } = reading;
   if (typeof code !== "number" || !Number.isInteger(code) || code < 1 || code > 6) return false;
-  return reading.status === (code >= 5 ? "closed" : code === 4 ? "restricted" : "open") &&
+  return reading.status === getStatusType(code) &&
     typeof reading.message === "string" &&
     typeof updated_at === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(updated_at) &&
@@ -38,7 +43,7 @@ function simulationQuery(search?: string) {
 
 /** Polls and server rendering use the same path, independent of language and page query. */
 export async function fetchRetiroStatus({
-  origin, headers, search,
+  origin, headers, search, now = Date.now,
 }: StatusRequest = {}): Promise<RetiroStatus> {
   const path = "/api/status" + simulationQuery(search);
   const url = origin ? new URL(path, origin).href : path;
@@ -46,5 +51,8 @@ export async function fetchRetiroStatus({
   if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
   const data: unknown = await response.json();
   if (!isReading(data)) throw new Error("Invalid park status response");
+  if (now() - Date.parse(data.updated_at) > STATUS_MAX_AGE_MS) {
+    throw new Error("Expired park status response");
+  }
   return data;
 }

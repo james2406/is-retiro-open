@@ -1,14 +1,10 @@
 // Run manually against a deployment. Leave the cache and the browser clock alone.
-import { chromium } from "playwright";
-import { existsSync } from "node:fs";
+import { launchChromium } from "./chromium.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const origin = new URL(process.argv[2]).origin;
 const poll = process.argv.includes("--poll");
-const mac = "/Applications/Chromium.app/Contents/MacOS/Chromium";
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH || (existsSync(mac) ? mac : undefined),
-});
+const browser = await launchChromium();
 
 function log(path, result) {
   console.log(JSON.stringify({ utc: new Date(), path, ...result }));

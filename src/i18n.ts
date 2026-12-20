@@ -4,6 +4,7 @@ export interface Translations {
   headerTitle: string;
   incidentDate: string;
   incidentHours: string;
+  closureWithHours: string;
   reopeningMissingObservations: string;
   reopeningObservations: string;
   reopeningInspections: string;
@@ -38,6 +39,7 @@ const translations: Record<Locale, Translations> = {
     headerTitle: "¿Está abierto el Retiro?",
     incidentDate: "Fecha de la incidencia",
     incidentHours: "Horario de la incidencia",
+    closureWithHours: "Cerrado por alerta meteorológica ({hours}).",
     reopeningMissingObservations: "El Ayuntamiento remite a las observaciones sobre la reapertura, pero no se han facilitado.",
     reopeningObservations: "Consulta las observaciones del Ayuntamiento sobre la reapertura.",
     reopeningInspections: "Para reabrir el parque hay que esperar a que finalicen las inspecciones.",
@@ -82,6 +84,7 @@ const translations: Record<Locale, Translations> = {
     headerTitle: "Is Retiro Open?",
     incidentDate: "Incident date",
     incidentHours: "Incident hours",
+    closureWithHours: "Closed due to weather warning ({hours}).",
     reopeningMissingObservations: "Madrid refers to observations about reopening, but none were provided.",
     reopeningObservations: "See Madrid’s observations below for reopening details.",
     reopeningInspections: "The park cannot reopen until inspections are complete.",

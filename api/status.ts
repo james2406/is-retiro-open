@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { RetiroStatus, StatusCode, StatusType } from "../src/types.js";
+import type { RetiroStatus, StatusCode } from "../src/types.js";
+import { getStatusType } from "../src/utils/statusType.js";
 
 function normalizeMadridAlertCode(code: unknown): StatusCode {
   if (code === 7) return 6;
@@ -17,11 +18,6 @@ function incidentText(value: unknown): string | null {
 
 const RETIRO_API_URL =
   "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query";
-
-function getStatusType(code: StatusCode): StatusType {
-  if (code >= 5) return "closed";
-  return code === 4 ? "restricted" : "open";
-}
 
 function getMockData(mockCode: StatusCode): RetiroStatus {
   const messages: Record<number, string> = {
@@ -42,10 +38,12 @@ function getMockData(mockCode: StatusCode): RetiroStatus {
     code: mockCode,
     message: messages[mockCode],
     incidents: mockCode >= 5 ? "14:00 a 20:00" : null,
-    observations: mockCode === 2 ? "Obras en la zona del estanque" : null,
+    observations: mockCode === 5
+      ? "La reapertura se anunciará en los accesos del parque."
+      : mockCode === 2 ? "Obras en la zona del estanque" : null,
     updated_at: new Date().toISOString(),
     source_updated_at: mockSourceDate,
-    reopening_guidance: mockCode >= 5 ? 1 : undefined,
+    reopening_guidance: mockCode === 5 ? 2 : mockCode === 6 ? 1 : undefined,
   };
 }
 
@@ -64,9 +62,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  if (req.method !== "GET") {
+  // Node suppresses the response body for HEAD.
+  if (req.method !== "GET" && req.method !== "HEAD") {
     res.statusCode = 405;
-    res.setHeader("Allow", "GET, OPTIONS");
+    res.setHeader("Allow", "GET, HEAD, OPTIONS");
     return res.end(JSON.stringify({ error: "Method not allowed" }));
   }
 
@@ -100,7 +99,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 }
 
-export async function fetchMadridStatus(): Promise<RetiroStatus> {
+async function fetchMadridStatus(): Promise<RetiroStatus> {
   const params = new URLSearchParams({
     where: "1=1",
     outFields: "ZONA_VERDE,ALERTA_DESCRIPCION,FECHA_INCIDENCIA,HORARIO_INCIDENCIA,OBSERVACIONES,PREVISION_APERTURA",

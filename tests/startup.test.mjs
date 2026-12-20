@@ -4,8 +4,7 @@ import { once } from "node:events";
 import test from "node:test";
 import { createCanvas, loadImage } from "canvas";
 import { preview } from "vite";
-import { chromium } from "playwright";
-import { existsSync } from "node:fs";
+import { launchChromium } from "../scripts/chromium.mjs";
 import { readFile } from "node:fs/promises";
 
 const request = globalThis.fetch;
@@ -51,6 +50,7 @@ test("both production pages use only the shared live reading and never cache HTM
     assert.match(response.headers.get("content-type"), /text\/html/);
     assert.match(response.headers.get("cache-control"), /no-store/);
     const html = await response.text();
+    assert.equal(metadata(html)["og:image"], site + "/og/" + lang + "-3.png");
     assert.ok(html.includes('lang="' + lang + '"'));
     assert.ok(html.includes(">" + answer + "</h1>"));
     assert.ok(html.includes("06:00 – 22:00"));
@@ -74,17 +74,18 @@ test("protected preview checks its own deployment and keeps the bypass header se
   assert.deepEqual(checks, [["https://fixture.vercel.app/api/status?code=3", "preview-test-secret"]]);
   assert.match(response.headers.get("cache-control"), /no-store/);
   assert.ok(!html.includes("preview-test-secret"));
+  const meta = metadata(html);
+  assert.equal(meta["og:image"], "https://fixture.vercel.app/og/en-night.png");
+  assert.equal(meta["twitter:image"], meta["og:image"]);
+  assert.equal(meta["og:url"], site + "/en");
+  assert.ok(html.includes('rel="canonical" href="' + site + '/en"'));
   assert.ok(html.includes(">CLOSED</h1>"));
   assert.ok(html.includes("Night hours"));
   assert.ok(html.includes('name="theme-color" content="#1B2A4A"'));
 });
 
-const macChromium = "/Applications/Chromium.app/Contents/MacOS/Chromium";
-
 async function openPage(t, now = daytime, javaScriptEnabled = true) {
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH || (existsSync(macChromium) ? macChromium : undefined),
-  });
+  const browser = await launchChromium();
   t.after(() => browser.close());
   const page = await browser.newPage({ javaScriptEnabled, timezoneId: "America/Los_Angeles" });
   page.setDefaultTimeout(5000);
@@ -150,7 +151,8 @@ for (const [path, lang, answer, restriction] of [
     t.mock.timers.enable({ apis: ["Date"], now: daytime });
     let current = reading(3);
     const origin = await serve(t, async url => Response.json(url.endsWith("/status.json") ? staleSnapshot : current));
-    const page = await openPage(t);
+    // A fast device clock must not trigger a redundant request.
+    const page = await openPage(t, lang === "en" ? daytime + 300_000 : daytime);
     const polls = [];
     await page.route("**/api/status*", route => {
       polls.push(route.request().url());
@@ -405,4 +407,94 @@ test("the legacy URL redirects to the current reading and propagates outages", a
   const unavailable = await request(legacy);
   assert.equal(unavailable.status, 502);
   assert.equal(unavailable.headers.get("cache-control"), "no-store");
+});
+
+test("an expired API reading stays unavailable through startup until a new check succeeds", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const expired = { ...reading(6), updated_at: new Date(daytime - 60_001).toISOString() };
+  const origin = await serve(t, async () => Response.json(expired));
+  const page = await openPage(t, daytime + 300_000); // A fast device clock cannot invalidate a fresh check.
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  let checks = 0;
+  await page.route("**/api/status", route => route.fulfill({ json: ++checks === 1 ? expired : reading(3) }));
+  const checked = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  const response = await page.goto(origin + "/en");
+  const html = await response.text();
+  assert.ok(html.includes(">Status unavailable</h1>"));
+  assert.ok(!html.includes(expired.updated_at));
+  const meta = metadata(html);
+  for (const prefix of ["og", "twitter"]) {
+    assert.equal(meta[prefix + ":image"], site + "/og/en-unavailable.png");
+    assert.match(meta[prefix + ":description"], /^Status unavailable/);
+    assert.doesNotMatch(meta[prefix + ":description"], /Last successful check/);
+  }
+  await checked;
+  await page.clock.runFor(100);
+  const status = page.getByRole("status");
+  assert.equal(await status.getByRole("heading").innerText(), "Status unavailable");
+  assert.equal(checks, 1);
+  t.mock.timers.tick(60_000);
+  const retry = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  await page.clock.runFor(60_000);
+  await retry;
+  await page.clock.runFor(100);
+  assert.equal(await status.getByRole("heading").innerText(), "OPEN*");
+  assert.equal(checks, 2);
+});
+
+test("secondary status text and links meet 4.5:1 contrast across themes and history", async t => {
+  process.env.VERCEL_ENV = "preview";
+  process.env.VERCEL_URL = "fixture.vercel.app";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  let code;
+  const origin = await serve(t, async () => Response.json({
+    ...reading(code, "Acceso al estanque cerrado"), incidents: "14:00 a 20:00",
+    source_updated_at: "15/01/2026", reopening_guidance: code === 5 ? 2 : undefined,
+  }));
+  const page = await openPage(t);
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ json: { hasActiveWarning: true } }));
+  async function checkContrast() {
+    const failures = await page.locator("main p, main a, main time, main span").evaluateAll(elements => {
+      // Composite CSS colors and opacity over the rendered theme, including tinted panels.
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      function luminance() {
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+          const c = byte / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      return elements.flatMap(el => {
+        const styles = [];
+        for (let node = el; node; node = node.parentElement) styles.unshift(getComputedStyle(node));
+        ctx.globalAlpha = 1;
+        for (const style of styles) {
+          ctx.fillStyle = style.backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          ctx.globalAlpha *= Number(style.opacity);
+        }
+        const bg = luminance();
+        ctx.fillStyle = getComputedStyle(el).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const fg = luminance();
+        const ratio = (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+        return ratio >= 4.5 ? [] : [[el.innerText, ratio]];
+      });
+    });
+    assert.deepEqual(failures, []);
+  }
+  for (const variant of [1, 2, 3, 4, 5, 6, "night"]) {
+    const night = variant === "night";
+    code = night ? 1 : variant;
+    const weatherDone = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/aemet-warnings"));
+    await page.goto(origin + "/en?time=" + (night ? "night" : "day"));
+    await weatherDone;
+    await page.clock.runFor(100);
+    if (!night && code < 5) await page.getByText(/@MADRID/).waitFor();
+    await checkContrast();
+  }
+  await page.context().setOffline(true);
+  await page.getByText(/Previous status/).waitFor();
+  await checkContrast();
 });

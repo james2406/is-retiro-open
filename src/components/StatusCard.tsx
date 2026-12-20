@@ -11,7 +11,7 @@ import {
 import { checkTime } from "../utils/checkTime";
 import { formatIncidentHours } from "../utils/incidentHours";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
-import { resolvePrimaryStatus } from "../utils/primaryStatus";
+import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 
 interface StatusCardProps {
   data: RetiroStatus | null;
@@ -23,8 +23,16 @@ interface StatusCardProps {
 
 function historicalStatus(previous: RetiroStatus, t: Translations) {
   const hours = resolveParkHours(new Date(previous.updated_at));
-  const { mode } = resolvePrimaryStatus(previous.code, hours.state);
-  return mode === "night" ? t.status[5].big : t.status[previous.code].big;
+  return statusHeadline(resolvePrimaryStatus(previous.code, hours.state).variant, t);
+}
+
+function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
+  const { updated_at } = reading;
+  return (
+    <>
+      {t.lastChecked} · <time dateTime={updated_at}>{checkTime.format(new Date(updated_at))}</time>
+    </>
+  );
 }
 
 export function StatusCard({
@@ -34,26 +42,20 @@ export function StatusCard({
   parkHours,
   t,
 }: StatusCardProps) {
-  const { theme, mode } = resolvePrimaryStatus(data?.code, parkHours.state);
-  let bigText: string;
+  const { theme, variant } = resolvePrimaryStatus(data?.code, parkHours.state);
   let description: string;
   const observations = data?.observations?.trim();
   let advisoryState: ClosureAdvisoryState = "none";
 
   if (!data) {
-    bigText = t.unavailable.big;
     description = t.unavailable.description;
-  } else if (mode === "night") {
-    bigText = t.status[5].big;
+  } else if (variant === "night") {
     description = t.parkHoursClosedForNight;
   } else {
-    bigText = t.status[data.code].big;
     description = t.status[data.code].description;
     if (data.incidents && data.code >= 5) {
       const hours = formatIncidentHours(data.incidents);
-      description = t.headerTitle.startsWith("¿")
-        ? `Cerrado por alerta meteorológica (${hours}).`
-        : `Closed due to weather warning (${hours}).`;
+      description = t.closureWithHours.replace("{hours}", () => hours);
     }
     advisoryState = resolveClosureAdvisory(data.code, weatherWarnings).state;
   }
@@ -85,7 +87,7 @@ export function StatusCard({
       className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:p-8"
     >
       {/* Keep time-sensitive answers and history out of search snippets. */}
-      <div data-nosnippet>
+      <div data-nosnippet style={{ color: theme.detailColor }}>
         <div
           className="flex flex-col items-center text-center max-w-2xl"
           role="status"
@@ -100,17 +102,14 @@ export function StatusCard({
               minWidth: "min(90vw, 800px)",
             }}
           >
-            {bigText}
+            {statusHeadline(variant, t)}
           </h1>
 
           {/* Description Section */}
-          <div
-            className="mt-6 flex flex-col items-center gap-2"
-            style={{ color: theme.textColor }}
-          >
+          <div className="mt-6 flex flex-col items-center gap-2">
             <p className="text-xl sm:text-2xl font-medium">{description}</p>
 
-            <p className="flex items-center gap-1.5 text-base sm:text-lg font-medium opacity-90">
+            <p className="flex items-center gap-1.5 text-base sm:text-lg font-medium">
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
               {parkHoursRegularText}
             </p>
@@ -132,7 +131,7 @@ export function StatusCard({
               </p>
             )}
             {observations && (
-              <div className="mt-2 flex items-start gap-2 bg-white/10 rounded-lg p-4">
+              <div className="mt-2 flex items-start gap-2 bg-black/5 rounded-lg p-4">
                 <Info className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
                 <p className="text-left whitespace-pre-line" lang="es">{observations}</p>
               </div>
@@ -145,8 +144,7 @@ export function StatusCard({
               href="https://www.madrid.es/portales/munimadrid/es/Estado-de-cierre-y-apertura-de-algunos-parques-en-Madrid/?vgnextchannel=4c18253045318710VgnVCM2000001f4a900aRCRD&vgnextoid=51c3fb4f3f2cc710VgnVCM1000001d4a900aRCRD"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-6 underline text-lg hover:opacity-80"
-              style={{ color: theme.textColor }}
+              className="mt-6 underline text-lg hover:decoration-2"
             >
               {t.checkOfficialSite}
             </a>
@@ -158,8 +156,7 @@ export function StatusCard({
               href="https://x.com/MADRID"
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-6 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4 hover:bg-black/30 transition-colors"
-              style={{ color: theme.textColor }}
+              className="mt-6 flex items-center gap-3 bg-white/10 rounded-xl px-5 py-4 hover:bg-white/20 transition-colors"
             >
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{advisoryText}</span>
@@ -168,10 +165,7 @@ export function StatusCard({
 
           {/* Park hours pill - only when park is not already weather-closed (codes 1-4) */}
           {data && parkHoursPillText && data.code >= 1 && data.code <= 4 && (
-            <div
-              className="mt-4 flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4"
-              style={{ color: theme.textColor }}
-            >
+            <div className="mt-4 flex items-center gap-3 bg-white/10 rounded-xl px-5 py-4">
               <Clock className="w-6 h-6 shrink-0" />
               <span className="text-lg font-medium">{parkHoursPillText}</span>
             </div>
@@ -179,28 +173,25 @@ export function StatusCard({
 
           {/* Context note when active warning may predate official park feed updates */}
           {data && advisoryState === "likely_closed_now" && data.code <= 4 && (
-            <p className="mt-3 text-sm opacity-80" style={{ color: theme.textColor }}>
+            <p className="mt-3 text-sm">
               {t.adjustedStatusNote}
             </p>
           )}
 
           {/* Timestamps */}
           {data && (
-            <p
-              className="mt-4 text-sm opacity-80"
-              style={{ color: theme.textColor }}
-            >
-              {t.lastChecked} · <time dateTime={data.updated_at}>{checkTime.format(new Date(data.updated_at))}</time>
+            <p className="mt-4 text-sm">
+              <LastCheck reading={data} t={t} />
             </p>
           )}
         </div>
 
         {/* Keep history accessible without announcing an old answer as current. */}
         {previous && (
-          <aside className="mt-6 text-center" style={{ color: theme.textColor }}>
+          <aside className="mt-6 text-center">
             <p className="font-semibold">{t.previousStatus} · {historicalStatus(previous, t)}</p>
             <p>
-              {t.lastChecked} · <time dateTime={previous.updated_at}>{checkTime.format(new Date(previous.updated_at))}</time>
+              <LastCheck reading={previous} t={t} />
             </p>
           </aside>
         )}

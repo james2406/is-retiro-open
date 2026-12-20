@@ -50,6 +50,10 @@ graph LR
   for live checks. Production rendering uses the canonical site origin.
   Protected previews use their own `VERCEL_URL` and the server-side
   `VERCEL_AUTOMATION_BYPASS_SECRET` for the status request.
+- The renderer rejects a last successful check older than 60 seconds. It
+  serves unavailable HTML and social metadata and the browser retries on
+  hydration. Polls use elapsed time since hydration and the server timestamp
+  to avoid accepting an expired reply again on a device with a skewed clock.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and
   recheck on reconnect. A change just after a successful check can take
@@ -65,6 +69,13 @@ Use the normal Vercel deployment process for code and asset changes.
 and prepares static assets and localized manifests. It requires no Madrid
 connection and emits no park reading. A new alert reaches visitors through
 cache expiry and polling without a scheduled job, deploy hook or release.
+
+All functions run in Paris (`cdg1`). In preview, placing the renderer in
+`iad1` split its status checks from browser polls reaching the Paris cache.
+[Vercel limits Hobby deployments to one region](https://vercel.com/docs/functions/configuring-functions/region#limits).
+The shared setting also moves the AEMET proxy to Paris, which may change
+upstream latency. Its cache, advisory rules and post-hydration loading are
+unchanged. Check `/api/aemet-warnings` on preview before rollout.
 
 ## 3. Data Source Integration
 
@@ -173,6 +184,8 @@ are uncached. Production ignores simulation parameters.
 
 - `/?code=3&time=day` shows a yellow alert during regular hours.
 - `/en?code=3&time=night` shows regular night closure in English.
+- `/?code=5` shows guidance 2 and the accompanying Spanish observations.
+- `/en?code=6` shows guidance 1 about finishing inspections.
 - `/?mock=unavailable` simulates a failed check.
 - `/?mock=true&code=1&time=day&warningScenario=active` adds a weather
   advisory. Other warning scenarios are `none`, `soon` and `later`.
@@ -193,7 +206,10 @@ Data is used under the _Madrid Open Data_ license.
 The description, image and alt text follow the same localized park status
 as the first visible answer. Include the last successful check in the social
 description when available. Search descriptions stay evergreen. Social
-platforms may keep earlier previews in their own caches.
+platforms may keep earlier previews in their own caches. On Vercel previews,
+image URLs point to that deployment's HTTPS origin. Canonical and language
+alternate links always point to production. Preview credentials never appear
+in image URLs.
 
 The 1200×630 PNGs in `public/og/` cover six normalized alert codes, navy
 night closure and gray status unavailable in Spanish and English. To change

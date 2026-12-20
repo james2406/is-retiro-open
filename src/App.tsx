@@ -16,6 +16,7 @@ export interface AppProps {
   locale: Locale;
   initialHours: ParkHoursInfo;
   fixedHours?: boolean;
+  renderedAt?: number;
 }
 
 function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
@@ -41,8 +42,8 @@ function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
   return hours;
 }
 
-function App({ initialData, locale, initialHours, fixedHours }: AppProps) {
-  const { data, previous } = useRetiroStatus(initialData);
+function App({ initialData, locale, initialHours, fixedHours, renderedAt }: AppProps) {
+  const { data, previous } = useRetiroStatus(initialData, renderedAt);
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours(initialHours, fixedHours);
   const t = getTranslations(locale);

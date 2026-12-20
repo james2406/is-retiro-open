@@ -18,23 +18,25 @@ export async function servePage(
   // Only a trusted deployment URL may receive preview credentials. Never use
   // the incoming Host, cookies or forwarded headers for the status request.
   const preview = !localOrigin && process.env.VERCEL_ENV === "preview";
+  const siteOrigin = preview ? `https://${process.env.VERCEL_URL}` : SITE_URL;
   const secret = preview && process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   const url = localOrigin || preview ? new URL(req.url ?? "/", SITE_URL) : undefined;
   const initialData = await fetchRetiroStatus({
-    origin: localOrigin ?? (preview ? `https://${process.env.VERCEL_URL}` : SITE_URL),
+    origin: localOrigin ?? siteOrigin,
     headers: secret ? { "x-vercel-protection-bypass": secret } : undefined,
     search: url?.search,
   }).catch(() => null);
 
   const time = url?.searchParams.get("time");
   const fixedHours = time === "day" || time === "night";
-  const now = new Date();
+  const renderedAt = Date.now();
+  const now = new Date(renderedAt);
   if (fixedHours) now.setUTCHours(time === "day" ? 12 : 1);
   const initialHours = resolveParkHours(now);
-  const props: AppProps = { initialData, locale, initialHours, fixedHours };
+  const props: AppProps = { initialData, locale, initialHours, fixedHours, renderedAt };
   const markup = renderToString(<Providers><App {...props} /></Providers>);
   const { theme } = resolvePrimaryStatus(initialData?.code, initialHours.state);
-  const html = pageMetadata(template, initialData, locale, initialHours)
+  const html = pageMetadata(template, initialData, locale, initialHours, siteOrigin)
     .replaceAll("__THEME__", theme.bgColor)
     .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)}</script>`)
     .replace("<!--app-html-->", () => markup);

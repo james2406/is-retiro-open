@@ -1,19 +1,27 @@
 import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RetiroStatus } from "../types";
-import { fetchRetiroStatus } from "../utils/madridApi";
+import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 
-const POLL_INTERVAL = 60_000;
+const queryKey = ["retiroStatus"];
 
-export function useRetiroStatus(initialData: RetiroStatus | null) {
-  const { data, isError, refetch } = useQuery({
-    queryKey: ["retiroStatus"],
-    queryFn: () => fetchRetiroStatus(),
+export function useRetiroStatus(initialData: RetiroStatus | null, renderedAt?: number) {
+  // Estimate elapsed time from hydration without trusting the device clock.
+  const [serverNow] = useState(() => {
+    const start = performance.now();
+    return renderedAt === undefined ? Date.now : () => renderedAt + (performance.now() - start);
+  });
+  const client = useQueryClient();
+  const { data, dataUpdatedAt, isError, refetch } = useQuery({
+    queryKey,
+    queryFn: () => fetchRetiroStatus({ now: serverNow }),
     retry: false,
     initialData: initialData ?? undefined,
-    initialDataUpdatedAt: initialData ? Date.parse(initialData.updated_at) : undefined,
-    staleTime: POLL_INTERVAL,
-    refetchInterval: POLL_INTERVAL,
+    initialDataUpdatedAt: initialData
+      ? Date.now() - (serverNow() - Date.parse(initialData.updated_at))
+      : undefined,
+    staleTime: STATUS_MAX_AGE_MS,
+    refetchInterval: STATUS_MAX_AGE_MS,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -22,7 +30,12 @@ export function useRetiroStatus(initialData: RetiroStatus | null) {
   // if the disconnection lasted less than a minute. Hydrate from SSR first.
   const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {
-    const offline = () => setDisconnected(true);
+    const offline = () => {
+      setDisconnected(true);
+      // Discard any outstanding check, including an initial load with no data.
+      // Otherwise reconnect can join that request and restore an old answer.
+      void client.cancelQueries({ queryKey });
+    };
     const online = async () => {
       await refetch({ cancelRefetch: false });
       setDisconnected(!navigator.onLine);
@@ -34,14 +47,16 @@ export function useRetiroStatus(initialData: RetiroStatus | null) {
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-  }, [refetch]);
+  }, [client, refetch]);
 
   // A CDN hit may already be nearly a minute old when the poll succeeds.
   // Check its original timestamp on tab switches and window focus.
   useEffect(() => {
     const onFocus = () => {
       if (document.hidden || !navigator.onLine) return;
-      if (isError || !data || Date.now() - Date.parse(data.updated_at) >= POLL_INTERVAL) {
+      // Some platforms pause the monotonic clock while asleep.
+      const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
+      if (isError || !data || overdue || serverNow() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
         void refetch({ cancelRefetch: false });
       }
     };
@@ -51,7 +66,7 @@ export function useRetiroStatus(initialData: RetiroStatus | null) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [data, isError, refetch]);
+  }, [data, dataUpdatedAt, isError, refetch, serverNow]);
 
   const unavailable = disconnected || isError;
   return {

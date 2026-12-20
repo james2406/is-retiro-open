@@ -44,21 +44,6 @@ const OG_DESCRIPTIONS: Record<Exclude<SocialVariant, "unavailable">, Record<Loca
   6: ALERT_CLOSURE,
 };
 
-const OG_TITLES: Record<Locale, string> = {
-  es: "¿Está abierto el Retiro?",
-  en: "Is Retiro Open?",
-};
-
-const PAGE_TITLES: Record<Locale, string> = {
-  es: "¿Está abierto el Retiro?",
-  en: "Is Retiro Open?",
-};
-
-const OG_SITE_NAMES: Record<Locale, string> = {
-  es: "¿Está abierto el Retiro?",
-  en: "Is Retiro Open?",
-};
-
 const APP_TITLES: Record<Locale, string> = {
   es: "¿Retiro Abierto?",
   en: "Is Retiro Open?",
@@ -85,13 +70,13 @@ export function pageMetadata(
   data: RetiroStatus | null,
   locale: Locale,
   parkHours: ParkHoursInfo,
+  imageOrigin: string,
 ) {
   const schemaCloses = parkHours.closeTime === "00:00" ? "23:59" : parkHours.closeTime;
   const canonicalUrl = locale === "es" ? SITE_URL : `${SITE_URL}/${locale}`;
   const t = getTranslations(locale);
-  const { mode } = resolvePrimaryStatus(data?.code, parkHours.state);
-  const variant = mode === "official" ? data?.code ?? "unavailable" : mode;
-  const ogImage = `${SITE_URL}/og/${locale}-${variant}.png`;
+  const { variant } = resolvePrimaryStatus(data?.code, parkHours.state);
+  const ogImage = `${imageOrigin}/og/${locale}-${variant}.png`;
   const image = socialImage(variant, t);
   const alt = [t.headerTitle, image.headline, image.subtitle].filter(Boolean).join(" ");
   const description = data && variant !== "unavailable"
@@ -103,14 +88,14 @@ export function pageMetadata(
   const jsonLd = serializeForScript({
     "@context": "https://schema.org",
     "@type": "WebPage",
-    name: PAGE_TITLES[locale],
+    name: t.headerTitle,
     description: META_DESCRIPTIONS[locale],
     url: canonicalUrl,
     inLanguage: locale === "es" ? "es-ES" : "en-GB",
     dateModified: data?.updated_at,
     isPartOf: {
       "@type": "WebSite",
-      name: OG_SITE_NAMES[locale],
+      name: t.headerTitle,
       url: SITE_URL,
     },
     about: {
@@ -138,20 +123,20 @@ export function pageMetadata(
     .replaceAll("__MANIFEST_URL__", locale === "es" ? "/manifest.webmanifest" : `/${locale}/manifest.webmanifest`)
     .replaceAll("__META_DESCRIPTION__", META_DESCRIPTIONS[locale])
     .replaceAll("__APP_TITLE__", APP_TITLES[locale])
-    .replaceAll("__PAGE_TITLE__", PAGE_TITLES[locale])
+    .replaceAll("__PAGE_TITLE__", t.headerTitle)
     .replaceAll("__CANONICAL_URL__", canonicalUrl)
     .replaceAll("__ALT_ES__", SITE_URL)
     .replaceAll("__ALT_EN__", `${SITE_URL}/en`)
     .replaceAll("__ALT_DEFAULT__", SITE_URL)
     .replaceAll("__OG_URL__", canonicalUrl)
-    .replaceAll("__OG_TITLE__", OG_TITLES[locale])
-    .replaceAll("__OG_SITE_NAME__", OG_SITE_NAMES[locale])
+    .replaceAll("__OG_TITLE__", t.headerTitle)
+    .replaceAll("__OG_SITE_NAME__", t.headerTitle)
     .replaceAll("__OG_DESCRIPTION__", description)
     .replaceAll("__OG_IMAGE__", ogImage)
     .replaceAll("__OG_IMAGE_ALT__", alt)
     .replaceAll("__OG_LOCALE__", OG_LOCALES[locale])
     .replaceAll("__OG_LOCALE_ALTERNATE__", ogLocaleAlternate)
-    .replaceAll("__TWITTER_TITLE__", OG_TITLES[locale])
+    .replaceAll("__TWITTER_TITLE__", t.headerTitle)
     .replaceAll("__TWITTER_DESCRIPTION__", description)
     .replaceAll("__TWITTER_IMAGE__", ogImage)
     .replaceAll("__TWITTER_IMAGE_ALT__", alt)

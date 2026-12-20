@@ -72,18 +72,27 @@ test("only a fresh valid check advances the timestamp, even if the alert is unch
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-14T10:15:00Z") });
   let code = 6;
   const url = await serve(t, async () => Response.json(madrid(code, 1)));
-  const first = await (await request(url)).json();
+  async function verified() {
+    const response = await request(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "public, max-age=0, must-revalidate");
+    assert.equal(response.headers.get("vercel-cdn-cache-control"), "public, max-age=60, must-revalidate");
+    return response.json();
+  }
+  const first = await verified();
   assert.equal(first.updated_at, "2026-08-14T10:15:00.000Z");
 
   t.mock.timers.tick(60_000);
   code = 0;
   const failed = await request(url);
   assert.equal(failed.status, 502);
+  assert.equal(failed.headers.get("cache-control"), "no-store");
+  assert.equal(failed.headers.get("vercel-cdn-cache-control"), null);
   assert.equal((await failed.json()).updated_at, undefined);
 
   t.mock.timers.tick(60_000);
   code = 6;
-  const repeated = await (await request(url)).json();
+  const repeated = await verified();
   assert.deepEqual(repeated, { ...first, updated_at: "2026-08-14T10:17:00.000Z" });
 });
 
@@ -172,7 +181,16 @@ test("simulations are isolated to preview and development and never shared", asy
   for (const env of ["preview", "development"]) {
     process.env.VERCEL_ENV = env;
     const simulated = await request(url + "?mock=true&code=6");
-    assert.equal((await simulated.json()).code, 6);
+    const inspections = await simulated.json();
+    assert.equal(inspections.code, 6);
+    assert.equal(inspections.reopening_guidance, 1);
+    const observations = await request(url + "?code=5");
+    assert.equal(observations.headers.get("cache-control"), "no-store");
+    assert.equal(observations.headers.get("vercel-cdn-cache-control"), null);
+    const closure = await observations.json();
+    assert.equal(closure.code, 5);
+    assert.equal(closure.reopening_guidance, 2);
+    assert.ok(closure.observations?.trim());
     assert.equal(simulated.headers.get("cache-control"), "no-store");
     assert.equal(simulated.headers.get("vercel-cdn-cache-control"), null);
     const unavailable = await request(url + "?mock=unavailable");
@@ -222,6 +240,7 @@ test("failed and malformed API replies cannot become a successful poll", async (
 });
 
 test("server simulations forward only mock and code to a separate URL", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(cachedReading.updated_at) });
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string | URL) => {
     requests.push(String(url));
@@ -234,4 +253,18 @@ test("server simulations forward only mock and code to a separate URL", async (t
     origin + "/api/status?mock=true&code=3",
     origin + "/api/status?mock=unavailable",
   ]);
+});
+
+test("HEAD returns GET status and cache headers without a body on success or failure", async t => {
+  let code = 3;
+  const url = await serve(t, async () => Response.json(madrid(code)));
+  for (code of [3, 0]) {
+    const get = await request(url);
+    const head = await request(url, { method: "HEAD" });
+    assert.equal(head.status, get.status);
+    for (const header of ["content-type", "cache-control", "vercel-cdn-cache-control", "access-control-allow-origin"]) {
+      assert.equal(head.headers.get(header), get.headers.get(header));
+    }
+    assert.equal(await head.text(), "");
+  }
 });
