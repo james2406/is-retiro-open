@@ -1,6 +1,7 @@
 {
   "buildCommand": "npm run build",
   "framework": "vite",
+  "regions": ["cdg1"],
   "redirects": [
     {
       "source": "/status.json",
