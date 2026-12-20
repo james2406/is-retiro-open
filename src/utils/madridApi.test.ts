@@ -17,7 +17,7 @@ async function serve(t: TestContext, upstream: typeof fetch) {
   return `http://127.0.0.1:${address.port}/api/status`;
 }
 
-function madrid(code: unknown) {
+function madrid(code: unknown, guidance?: unknown) {
   return {
     features: [
       { attributes: { ZONA_VERDE: "Casa de Campo", ALERTA_DESCRIPCION: 1 } },
@@ -27,7 +27,7 @@ function madrid(code: unknown) {
         FECHA_INCIDENCIA: "14/08/2026",
         HORARIO_INCIDENCIA: "De 10:00H a 12:00H",
         OBSERVACIONES: "Obras en el estanque",
-        PREVISION_APERTURA: null,
+        PREVISION_APERTURA: guidance,
       } },
     ],
   };
@@ -45,9 +45,46 @@ test("GET shares a verified reading for one minute only at the Vercel CDN", asyn
   assert.deepEqual(reading, {
     code: 3, status: "open", message: "Estado actual del parque",
     incidents: "De 10:00H a 12:00H", observations: "Obras en el estanque",
-    source_updated_at: "14/08/2026", predicted_opening: null,
+    source_updated_at: "14/08/2026",
     updated_at: "2026-08-14T10:15:00.000Z",
   });
+});
+
+test("GET preserves only Madrid's two reopening instructions, never an opening time", async (t) => {
+  let guidance: unknown;
+  const url = await serve(t, async () => Response.json(madrid(7, guidance)));
+  for (const [input, expected] of [
+    [1, 1], [2, 2], [null, undefined], [undefined, undefined],
+    [0, undefined], [3, undefined], ["1", undefined], [1723629600000, undefined],
+  ]) {
+    guidance = input;
+    const response = await request(url);
+    const reading = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(reading.status, "closed");
+    assert.equal(reading.reopening_guidance, expected);
+    assert.equal(reading.predicted_opening, undefined);
+    assert.equal(reading.observations, "Obras en el estanque");
+  }
+});
+
+test("only a fresh valid check advances the timestamp, even if the alert is unchanged", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-14T10:15:00Z") });
+  let code = 6;
+  const url = await serve(t, async () => Response.json(madrid(code, 1)));
+  const first = await (await request(url)).json();
+  assert.equal(first.updated_at, "2026-08-14T10:15:00.000Z");
+
+  t.mock.timers.tick(60_000);
+  code = 0;
+  const failed = await request(url);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).updated_at, undefined);
+
+  t.mock.timers.tick(60_000);
+  code = 6;
+  const repeated = await (await request(url)).json();
+  assert.deepEqual(repeated, { ...first, updated_at: "2026-08-14T10:17:00.000Z" });
 });
 
 test("OPTIONS allows cross-origin GET without requesting a reading", async (t) => {
@@ -151,16 +188,18 @@ test("simulations are isolated to preview and development and never shared", asy
 const cachedReading = {
   status: "open", code: 3, message: "Estado actual del parque",
   incidents: null, observations: null, updated_at: "2026-08-14T10:00:00.000Z",
-  source_updated_at: "14/08/2026", predicted_opening: null,
+  source_updated_at: "14/08/2026", reopening_guidance: 2,
 };
 
 test("browser and server use one status path and preserve the last successful check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-14T10:00:01Z") });
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string | URL) => {
     requests.push(String(url));
-    return Response.json(cachedReading);
+    return Response.json(cachedReading, { headers: { "x-vercel-cache": "HIT" } });
   });
   assert.deepEqual(await fetchRetiroStatus(), cachedReading);
+  t.mock.timers.tick(50_000);
   assert.deepEqual(await fetchRetiroStatus({
     origin: "https://example.org", search: "?lang=en&utm_source=ignored",
   }), cachedReading);

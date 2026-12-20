@@ -24,11 +24,14 @@ after(async () => browser?.close());
 
 const closed = {
   status: "closed", code: 6, message: "Estado actual del parque",
-  incidents: "De 10:00H a 13:30H", observations: null,
-  source_updated_at: "03/07/2026", predicted_opening: null,
+  incidents: "De 10:00H a 13:30H", observations: "Acceso al estanque cerrado",
+  source_updated_at: "03/07/2026", reopening_guidance: 2,
   updated_at: "2026-07-04T10:01:00.000Z",
 };
-const open = { ...closed, code: 1, status: "open", incidents: null, updated_at: "2026-07-04T10:04:00.000Z" };
+const open = {
+  status: "open", code: 1, message: closed.message, incidents: null, observations: null,
+  source_updated_at: null, updated_at: "2026-07-04T10:04:00.000Z",
+};
 
 for (const [locale, unavailable, previous, shut, opened, link, hours] of [
   ["es", "Estado no disponible", "Estado anterior", "CERRADO", "ABIERTO", "Ver web oficial", "Horario habitual"],
@@ -76,6 +79,7 @@ for (const [locale, unavailable, previous, shut, opened, link, hours] of [
 
     await minute();
     await headline(shut);
+    assert.match(await status.innerText(), /estanque/);
     if (locale === "en") {
       const canceled = page.waitForEvent("requestfailed", {
         predicate: request => request.url().endsWith("/api/status"), timeout: 12_000,
@@ -90,7 +94,7 @@ for (const [locale, unavailable, previous, shut, opened, link, hours] of [
       if (failure) await minute();
       assert.match(await status.innerText(), new RegExp(`${hours}: 06:00 – 00:00`));
       assert.doesNotMatch(await status.innerText(), /OPEN|CLOSED|ABIERTO|CERRADO/);
-      assert.doesNotMatch(await page.locator("main").innerText(), /13:30|03.07.2026/);
+      assert.doesNotMatch(await page.locator("main").innerText(), /13:30|03.07.2026|estanque|reopening|reapertura/);
       assert.ok(await page.getByRole("link", { name: link }).isVisible());
       assert.equal(await page.evaluate(() => document.body.style.backgroundColor), "rgb(127, 140, 141)");
       const history = page.getByText(previous, { exact: false });
