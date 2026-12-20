@@ -6,10 +6,13 @@ import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 const queryKey = ["retiroStatus"];
 
 export function useRetiroStatus(initialData: RetiroStatus | null, renderedAt?: number) {
-  // Estimate elapsed time from hydration without trusting the device clock.
   const [serverNow] = useState(() => {
-    const start = performance.now();
-    return renderedAt === undefined ? Date.now : () => renderedAt + (performance.now() - start);
+    if (renderedAt === undefined || typeof window === "undefined") return Date.now;
+    // Include HTML transfer and script loading without comparing device and server clocks.
+    // Fall back to navigation start if the browser supplies no first-byte timing.
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const start = navigation?.responseStart ?? 0;
+    return () => renderedAt + (performance.now() - start);
   });
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({

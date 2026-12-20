@@ -217,6 +217,40 @@ for (const [path, lang, answer, restriction] of [
   });
 }
 
+test("a reading that expires while scripts load is rechecked on hydration", async t => {
+  process.env.VERCEL_ENV = "production";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const cached = { ...reading(3), updated_at: new Date(daytime - 50_000).toISOString() };
+  const origin = await serve(t, async () => Response.json(cached));
+  const page = await openPage(t, daytime - 300_000); // A slow device clock must not hide expiry.
+  let release;
+  const script = new Promise(resolve => { release = resolve; });
+  await page.route("**/assets/*.js", async route => { await script; await route.fallback(); });
+  await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
+  let checks = 0;
+  await page.route("**/api/status", route => route.fulfill({ json: ++checks === 1 ? cached : reading(6) }));
+
+  await page.goto(origin + "/en", { waitUntil: "commit" });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "OPEN*" }).waitFor();
+  await page.clock.runFor(30_000);
+  t.mock.timers.tick(30_000);
+  const recheck = page.waitForResponse("**/api/status");
+  release();
+  await recheck;
+  await page.clock.runFor(100);
+  // The repeated cached response is now 80 seconds old.
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  assert.equal(checks, 1);
+  t.mock.timers.tick(60_000);
+  const retry = page.waitForResponse("**/api/status");
+  await page.clock.runFor(60_000);
+  await retry;
+  await page.clock.runFor(100);
+  await status.getByRole("heading", { name: "CLOSED" }).waitFor();
+  assert.equal(checks, 2);
+});
+
 test("Madrid opening crossed during hydration and winter closing in an active tab", async t => {
   process.env.VERCEL_ENV = "production";
   const opening = Date.parse("2026-01-15T05:00:00Z");
@@ -497,4 +531,20 @@ test("secondary status text and links meet 4.5:1 contrast across themes and hist
   await page.context().setOffline(true);
   await page.getByText(/Previous status/).waitFor();
   await checkContrast();
+});
+
+test("the English trailing slash redirects permanently and preserves the query", async t => {
+  process.env.VERCEL_ENV = "preview";
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const redirect = await request(origin + "/en/?code=3&time=day", { redirect: "manual" });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get("location"), "/en?code=3&time=day");
+
+  const page = await request(origin + redirect.headers.get("location"), { redirect: "error" });
+  assert.equal(page.status, 200);
+  assert.ok((await page.text()).includes(">OPEN*</h1>"));
+  const manifest = await request(origin + "/en/manifest.webmanifest", { redirect: "error" });
+  assert.equal((await manifest.json()).start_url, "/en");
 });

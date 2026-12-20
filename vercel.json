@@ -4,6 +4,11 @@
   "regions": ["cdg1"],
   "redirects": [
     {
+      "source": "/en/",
+      "destination": "/en",
+      "permanent": true
+    },
+    {
       "source": "/status.json",
       "destination": "/api/status",
       "permanent": true

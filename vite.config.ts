@@ -17,7 +17,7 @@ function localPages(server: ViteDevServer | PreviewServer) {
         return res.end();
       }
       if (pathname === "/api/status") return await status(req, res);
-      if (pathname !== "/" && pathname !== "/en" && pathname !== "/en/") return next();
+      if (pathname !== "/" && pathname !== "/en") return next();
       const locale = pathname === "/" ? "es" : "en";
       const { localAddress, localPort } = req.socket;
       const host = localAddress?.includes(":") ? `[${localAddress}]` : localAddress;

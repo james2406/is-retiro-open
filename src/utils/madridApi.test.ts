@@ -225,18 +225,25 @@ test("browser and server use one status path and preserve the last successful ch
 });
 
 test("failed and malformed API replies cannot become a successful poll", async (t) => {
-  const failures = [
-    Response.json(cachedReading, { status: 502 }),
-    new Response("broken JSON"),
-    Response.json({}),
-    ...[null, 0, "3", 3.5, 7].map(code => Response.json({ ...cachedReading, code })),
-    Response.json({ ...cachedReading, status: "closed" }),
-    Response.json({ ...cachedReading, updated_at: "invalid" }),
-    Response.json({ ...cachedReading, updated_at: "0" }),
-    Response.json({ ...cachedReading, observations: {} }),
-  ];
-  t.mock.method(globalThis, "fetch", async () => failures.shift());
-  while (failures.length) await assert.rejects(fetchRetiroStatus());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(cachedReading.updated_at) });
+  let reply = Response.json(cachedReading, { status: 502 });
+  t.mock.method(globalThis, "fetch", async () => reply);
+  await assert.rejects(fetchRetiroStatus(), /HTTP 502/);
+
+  reply = new Response("broken JSON");
+  await assert.rejects(fetchRetiroStatus(), SyntaxError);
+
+  for (const body of [
+    {},
+    ...[null, 0, "3", 3.5, 7].map(code => ({ ...cachedReading, code })),
+    { ...cachedReading, status: "closed" },
+    { ...cachedReading, updated_at: "invalid" },
+    { ...cachedReading, updated_at: "0" },
+    { ...cachedReading, observations: {} },
+  ]) {
+    reply = Response.json(body);
+    await assert.rejects(fetchRetiroStatus(), /Invalid park status response/, JSON.stringify(body));
+  }
 });
 
 test("server simulations forward only mock and code to a separate URL", async (t) => {

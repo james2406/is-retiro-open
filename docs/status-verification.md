@@ -182,3 +182,34 @@ vercel logs "$origin" --since 5m --limit 500 --json |
    and code 7. Toggle offline then online and check history and recovery.
    Investigate mismatches, persistent 5xx, stale readings or repeated same-region
    misses before signing off.
+
+## Recovery and rollback
+
+1. If status is wrong, frozen or repeatedly failing, pause rollout. Record the
+   deployment URL, UTC, Madrid reading and probe results. Keep a tab open in
+   each language. If Madrid itself is down, verify the unavailable state and
+   official link. Never substitute an old snapshot for a live reading.
+2. Prefer a forward fix or a previously verified runtime deployment. Repeat
+   the preview checks above before switching. Preserve the direct `/api/status`
+   response format, 60-second cache limit, uncached errors and `/status.json`
+   redirect. Obtain separate authorization for any production change.
+3. After the switch, repeat the public probes, including the 308 with and
+   without following it. Check the API directly too, since clients can remember
+   the redirect. Watch logs and both existing tabs through at least two active
+   polls without reloading. Confirm advancing check times, compare fresh HTML
+   and social tags with Madrid, and monitor through the next alert change.
+
+**Never roll back to the static site by moving the alias alone.** This leaves
+the rebuild workflow deleted, so HTML and social tags can stay wrong indefinitely.
+The old API returned 500 in all three probes. Even successful responses could
+be cached for five minutes and served stale during revalidation. Open runtime
+tabs reject readings older than 60 seconds.
+
+If static rendering is unavoidable, retain the compatible API and 308. Restore
+the prerender build and `.github/workflows/rebuild.yml` on the default branch.
+Write the build snapshot to a separate path and update the workflow to read
+it. The original comparison treats a 308 as a missing snapshot and rebuilds
+every run. Verify `VERCEL_DEPLOY_HOOK_URL` targets the production branch with
+these fixes, dispatch **Rebuild Site** and check the fresh deployment against
+Madrid. Verify the next scheduled comparison and the next change-triggered
+rebuild. Monitor for snapshot drift until runtime rendering returns.

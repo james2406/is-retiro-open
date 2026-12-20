@@ -52,8 +52,10 @@ graph LR
   `VERCEL_AUTOMATION_BYPASS_SECRET` for the status request.
 - The renderer rejects a last successful check older than 60 seconds. It
   serves unavailable HTML and social metadata and the browser retries on
-  hydration. Polls use elapsed time since hydration and the server timestamp
-  to avoid accepting an expired reply again on a device with a skewed clock.
+  hydration. The browser estimates server time from the render timestamp and
+  elapsed time since the first response byte. This includes script loading
+  time and avoids relying on the device clock. If the reading expires before
+  hydration, the browser immediately rechecks it.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and
   recheck on reconnect. A change just after a successful check can take
@@ -61,10 +63,12 @@ graph LR
 - `/status.json` permanently redirects (HTTP 308) to `/api/status`. Following
   the redirect gives the same response, including errors, with no separate
   status cache or static fallback.
+- `/en/` permanently redirects to `/en` and preserves the query string.
 
 ### 2.2 Builds and deployment
 
 Use the normal Vercel deployment process for code and asset changes.
+For incident response, follow the [rollback procedure](docs/status-verification.md#recovery-and-rollback).
 `npm run build` type-checks the app, bundles the client and page renderer,
 and prepares static assets and localized manifests. It requires no Madrid
 connection and emits no park reading. A new alert reaches visitors through
