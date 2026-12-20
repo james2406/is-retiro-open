@@ -19,7 +19,7 @@ export interface AppProps {
   timing?: PageTiming;
 }
 
-function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
+function useParkHours(initial: ParkHoursInfo, serverNow: () => number, fixed?: boolean) {
   const [hours, setHours] = useState(initial);
   useEffect(() => {
     if (fixed) return;
@@ -28,7 +28,7 @@ function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
     let timer: number;
     function update() {
       window.clearTimeout(timer);
-      const now = new Date();
+      const now = new Date(serverNow());
       setHours(resolveParkHours(now));
       timer = window.setTimeout(update, 60_000 - (now.getTime() % 60_000));
     }
@@ -38,14 +38,14 @@ function useParkHours(initial: ParkHoursInfo, fixed?: boolean) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [fixed]);
+  }, [fixed, serverNow]);
   return hours;
 }
 
 function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps) {
-  const { data, previous } = useRetiroStatus(initialData, timing);
+  const { data, previous, now } = useRetiroStatus(initialData, timing);
   const weatherWarnings = useWeatherWarnings();
-  const parkHours = useParkHours(initialHours, fixedHours);
+  const parkHours = useParkHours(initialHours, now, fixedHours);
   const t = getTranslations(locale);
   const { theme } = resolvePrimaryStatus(data?.code, parkHours.state);
 

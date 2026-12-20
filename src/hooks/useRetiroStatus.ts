@@ -12,6 +12,14 @@ export interface PageTiming {
   parsedAt?: number;
 }
 
+// Server timestamps at the browser's monotonic time origin.
+function elapsedClock(earliest: number, latest: number) {
+  return {
+    earliest: () => earliest + performance.now(),
+    latest: () => latest + performance.now(),
+  };
+}
+
 function serverTimeBounds(timing?: PageTiming) {
   if (!timing || typeof window === "undefined") return { earliest: Date.now, latest: Date.now };
   const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -19,18 +27,25 @@ function serverTimeBounds(timing?: PageTiming) {
   const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
   // The server received the request after it was sent and rendered the page
   // before it arrived. Recheck on possible expiry, reject only on known expiry.
-  return {
-    latest: () => timing.requestReceivedAt + (performance.now() - sent),
-    earliest: () => timing.renderedAt + (performance.now() - received),
-  };
+  return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
 }
 
 export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
-  const [serverNow] = useState(() => serverTimeBounds(timing));
+  const [serverNow, setServerNow] = useState(() => serverTimeBounds(timing));
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
     queryKey,
-    queryFn: () => fetchRetiroStatus({ now: serverNow.earliest }),
+    queryFn: ({ signal }) => fetchRetiroStatus({
+      now: serverNow.earliest,
+      latest: serverNow.latest,
+      onServerTime(time) {
+        // A successful check can recover time lost while the device slept.
+        // A cached response must never move the schedule backwards.
+        if (signal.aborted || !timing || time <= serverNow.earliest()) return;
+        const origin = time - performance.now();
+        setServerNow(elapsedClock(origin, Math.max(origin, serverNow.latest() - performance.now())));
+      },
+    }),
     retry: false,
     initialData: initialData ?? undefined,
     initialDataUpdatedAt: initialData
@@ -68,11 +83,14 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
   // A CDN hit may already be nearly a minute old when the poll succeeds.
   // Check its original timestamp on tab switches and window focus.
   useEffect(() => {
+    const wallOrigin = Date.now() - performance.now();
     const onFocus = () => {
       if (document.hidden || !navigator.onLine) return;
-      // Some platforms pause the monotonic clock while asleep.
+      // Even a short sleep can cross closing time. A wall clock jump is
+      // grounds to check the server, never to change the schedule directly.
+      const paused = Date.now() - performance.now() > wallOrigin + 1000;
       const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
-      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
+      if (isError || !data || paused || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
         void refetch({ cancelRefetch: false });
       }
     };
@@ -86,6 +104,7 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
 
   const unavailable = disconnected || isError;
   return {
+    now: serverNow.earliest,
     data: unavailable ? null : data ?? null,
     previous: unavailable ? data ?? null : null,
   };

@@ -56,11 +56,13 @@ graph LR
   server clocks. To decide when to recheck, it counts from the page request
   (or navigation start if timing is missing). This can prompt an early check
   if the request spent time waiting to reach the server.
-- To validate a poll, the browser counts only time known to have passed
-  since rendering, starting at the first response byte or when the inline
-  page data was parsed. It also checks the API response's `Date` and `Age`
-  headers when available. A slow page request alone cannot invalidate a
-  fresh reply.
+- A poll checks the reading against the server clock estimates and the
+  response's `Date` and `Age` headers. The body download always counts toward
+  age. A delay before the headers arrive can occur on either leg of the
+  request. If the reply could have expired in transit and the browser cannot
+  confirm freshness, it checks the same URL once more within the original
+  ten-second deadline. A second uncertain reply yields status unavailable.
+  Known failures and expired readings go straight to the unavailable state.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and
   recheck on reconnect. A change just after a successful check can take
@@ -137,6 +139,10 @@ unchanged. Check `/api/aemet-warnings` on preview before rollout.
   06:00 to 22:00 from October through March. Outside those hours, alerts 1–4
   show regular night closure. Alerts 5–7 retain the alert closure. Active
   tabs recalculate hours at minute boundaries and on return to visibility.
+  They advance Madrid time from the server render using elapsed time. After
+  sleep, a successful check can move the clock forward using the verified
+  timestamp and response headers. A device clock set fast or slow cannot
+  override the server's schedule.
 
 ## 5. Technical Implementation Details
 

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { defineConfig, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -27,7 +28,7 @@ function localPages(server: ViteDevServer | PreviewServer) {
         const template = await server.transformIndexHtml(url, await readFile("index.html", "utf8"));
         await servePage(req, res, locale, template, origin);
       } else {
-        const { default: renderer } = await import(resolve("dist-ssr/page.cjs"));
+        const { default: renderer } = await import(pathToFileURL(resolve("dist-ssr/page.cjs")).href);
         await renderer.page(locale, origin)(req, res);
       }
     } catch (error) {

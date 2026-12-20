@@ -334,25 +334,95 @@ test("a reading that expires while scripts load is rechecked on hydration", asyn
   assert.equal(checks, 2);
 });
 
-test("Madrid opening crossed during hydration and winter closing in an active tab", async t => {
+test("a slow or manually changed device clock cannot reopen El Retiro after winter closing", async t => {
+  process.env.VERCEL_ENV = "production";
+  const now = Date.parse("2026-01-15T21:01:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const origin = await serve(t, async () => Response.json(reading(3)));
+  const page = await openPage(t, { now: now - 300_000 });
+  await stubFailedWeather(page);
+  await page.route("**/api/status", route => route.fulfill({ json: reading(3) }));
+  const response = await page.goto(origin + "/en");
+  assert.ok((await response.text()).includes(">CLOSED</h1>"));
+  await page.locator("iframe").waitFor({ state: "attached" });
+  const status = page.getByRole("status");
+  assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
+  assert.match(await status.innerText(), /Night hours/);
+
+  await page.clock.setSystemTime(now + 8 * 60 * 60_000);
+  await advanceToNextPoll(t, page);
+  assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
+  assert.match(await status.innerText(), /Night hours/);
+});
+
+test("a fast device waits for Madrid opening during hydration and winter closing in an active tab", async t => {
   process.env.VERCEL_ENV = "production";
   const opening = Date.parse("2026-01-15T05:00:00Z");
   const closing = Date.parse("2026-01-15T21:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now: opening - 1000 });
   const origin = await serve(t, async () => Response.json(reading(3)));
-  const page = await openPage(t, { now: opening + 1000 });
+  const page = await openPage(t, { now: opening - 1000 + 300_000 });
   await stubFailedWeather(page);
+  const release = await holdScripts(page);
   const status = page.getByRole("status");
-  const response = await page.goto(origin + "/en");
-  assert.ok((await response.text()).includes("Night hours"));
+  await page.goto(origin + "/en", { waitUntil: "commit" });
+  await status.getByText("Night hours").waitFor();
+  t.mock.timers.tick(2_000);
+  await page.clock.runFor(2_000);
+  release();
   await status.getByRole("heading", { name: "OPEN*" }).waitFor();
   t.mock.timers.setTime(closing - 1000);
-  await page.clock.setSystemTime(closing - 1000);
+  await page.clock.setSystemTime(closing - 1000 + 300_000);
   await page.reload();
   await page.locator("iframe").waitFor({ state: "attached" });
   assert.ok((await status.innerText()).includes("Closes at 22:00"));
+  t.mock.timers.tick(1000);
   await page.clock.runFor(1000);
-  assert.ok((await status.innerText()).includes("Night hours"));
+  await status.getByText("Night hours").waitFor();
+});
+
+test("a cached response after sleep restores the Madrid schedule across the change to winter hours", async t => {
+  process.env.VERCEL_ENV = "production";
+  const now = Date.parse("2026-09-30T21:59:40Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const origin = await serve(t, async () => Response.json(reading(3)));
+  const device = now - 300_000;
+  const page = await openPage(t, { now: device });
+  await stubFailedWeather(page);
+  await page.route("**/api/status", route => route.fulfill({
+    headers: { Date: new Date().toUTCString() },
+    json: { ...reading(3), updated_at: "2026-09-30T21:59:50Z" },
+  }));
+  await page.goto(origin + "/en");
+  await page.locator("iframe").waitFor({ state: "attached" });
+  const status = page.getByRole("status");
+  assert.match(await status.innerText(), /Closes at 00:00/);
+
+  // Some devices pause performance.now() throughout sleep.
+  t.mock.timers.tick(30_000);
+  await page.clock.setSystemTime(device + 30_000);
+  const poll = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/status"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await poll;
+  await page.clock.runFor(100);
+  assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
+  assert.match(await status.innerText(), /06:00 – 22:00/);
+});
+
+test("preview night hours stay fixed during hydration and polling in daytime", async t => {
+  process.env.VERCEL_ENV = "preview";
+  process.env.VERCEL_URL = "fixture.vercel.app";
+  t.mock.timers.enable({ apis: ["Date"], now: daytime });
+  const origin = await serve(t, async () => Response.json(reading(3)));
+  const page = await openPage(t);
+  await stubFailedWeather(page);
+  await page.route("**/api/status", route => route.fulfill({ json: reading(3) }));
+  await page.goto(origin + "/en?time=night");
+  await page.locator("iframe").waitFor({ state: "attached" });
+  const status = page.getByRole("status");
+  assert.match(await status.innerText(), /Night hours/);
+  await advanceToNextPoll(t, page);
+  assert.match(await status.innerText(), /Night hours/);
 });
 
 test("Madrid night takes precedence only for alerts 1–4 and follows the current season", async t => {

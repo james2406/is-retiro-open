@@ -242,6 +242,45 @@ test("response headers can prove expiry even when the browser's time estimate la
   await assert.rejects(fetchRetiroStatus({ now }), /Expired park status response/);
 });
 
+function mockDelayedCacheHits(t: TestContext, ...delaysMs: number[]) {
+  const checkedAt = Date.parse(cachedReading.updated_at);
+  let elapsed = 0;
+  const requests: string[] = [];
+  t.mock.method(performance, "now", () => elapsed);
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const delay = delaysMs[requests.length];
+    assert.ok(delay !== undefined, "unexpected extra status request");
+    requests.push(url);
+    elapsed += delay;
+    return Response.json(cachedReading, { headers: { Age: "59" } });
+  });
+  const clock = (initialAge: number) => () => checkedAt + initialAge + elapsed;
+  return { clock, requests };
+}
+
+test("a cached reading can expire before the response headers reach a lagging browser", async t => {
+  const { clock } = mockDelayedCacheHits(t, 2000, 2000);
+  // The CDN sent the response at 59 seconds. The browser's lower clock
+  // estimate lags by three seconds and cannot establish expiry by itself.
+  await assert.rejects(fetchRetiroStatus({
+    now: clock(56_000), latest: clock(59_000),
+  }), /Expired park status response/);
+});
+
+test("a slow outbound request does not invalidate a reply known to be fresh", async t => {
+  const { clock, requests } = mockDelayedCacheHits(t, 2000);
+  const reading = await fetchRetiroStatus({ now: clock(56_900), latest: clock(57_100) });
+  assert.deepEqual(reading, cachedReading);
+  assert.deepEqual(requests, ["/api/status"]);
+});
+
+test("an ambiguous near-expiry poll gets one confirmation on the same cache key", async t => {
+  const { clock, requests } = mockDelayedCacheHits(t, 2000, 100);
+  const reading = await fetchRetiroStatus({ now: clock(56_900), latest: clock(59_000) });
+  assert.deepEqual(reading, cachedReading);
+  assert.deepEqual(requests, ["/api/status", "/api/status"]);
+});
+
 test("a cached reading can expire while its response body downloads", async t => {
   let elapsed = 0;
   t.mock.method(performance, "now", () => elapsed);

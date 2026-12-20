@@ -6,6 +6,10 @@ export const STATUS_MAX_AGE_MS = 60_000;
 interface StatusRequest {
   /** Earliest possible server time when polling from a hydrated page. */
   now?: () => number;
+  /** Latest possible server time from the same navigation. */
+  latest?: () => number;
+  /** Advance the page clock only from a successfully validated reply. */
+  onServerTime?: (timestampMs: number) => void;
   /** Server rendering supplies a trusted site origin and optional preview credentials. */
   origin?: string;
   headers?: HeadersInit;
@@ -41,13 +45,9 @@ function simulationQuery(search?: string) {
   return query.size ? `?${query}` : "";
 }
 
-/** Polls and server rendering use the same path, independent of language and page query. */
-export async function fetchRetiroStatus({
-  origin, headers, search, now = Date.now,
-}: StatusRequest = {}): Promise<RetiroStatus> {
-  const path = "/api/status" + simulationQuery(search);
-  const url = origin ? new URL(path, origin).href : path;
-  const response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(10_000) });
+async function readStatus(url: string, init: RequestInit) {
+  const sentAt = performance.now();
+  const response = await fetch(url, init);
   if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
   const headersAt = performance.now();
   const data: unknown = await response.json();
@@ -62,9 +62,39 @@ export async function fetchRetiroStatus({
     Number.isFinite(date) ? date - checkedAt : 0,
     Number.isFinite(age) ? age * 1000 : 0,
   );
-  const downloadMs = performance.now() - headersAt;
-  if (Math.max(now() - checkedAt, ageAtHeaders + downloadMs) > STATUS_MAX_AGE_MS) {
-    throw new Error("Expired park status response");
+  const finishedAt = performance.now();
+  // The download is definitely part of the age. Time spent waiting for
+  // headers might instead have been spent on the way to the CDN.
+  return {
+    data,
+    checkedAt,
+    minAge: ageAtHeaders + (finishedAt - headersAt),
+    maxAge: ageAtHeaders + (finishedAt - sentAt),
+  };
+}
+
+/** Polls and server rendering use the same path, independent of language and page query. */
+export async function fetchRetiroStatus({
+  origin, headers, search, now, latest, onServerTime,
+}: StatusRequest = {}): Promise<RetiroStatus> {
+  const path = "/api/status" + simulationQuery(search);
+  const url = origin ? new URL(path, origin).href : path;
+  const init: RequestInit = { headers, redirect: "error", signal: AbortSignal.timeout(10_000) };
+
+  // If transit could have taken the reply past expiry, confirm once on
+  // the same cache key within the original timeout. Never retry a known error.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { data, checkedAt, minAge, maxAge } = await readStatus(url, init);
+    const earliestAge = (now ?? Date.now)() - checkedAt;
+    if (Math.max(earliestAge, minAge) > STATUS_MAX_AGE_MS) break;
+    // Server rendering has a local clock. A browser can rule out expiry
+    // only when its upper estimate also agrees with the response headers.
+    const latestAge = (latest?.() ?? Infinity) - checkedAt;
+    const confirmedFresh = latestAge >= minAge && latestAge <= STATUS_MAX_AGE_MS;
+    if (!now || maxAge <= STATUS_MAX_AGE_MS || confirmedFresh) {
+      onServerTime?.(checkedAt + minAge);
+      return data;
+    }
   }
-  return data;
+  throw new Error("Expired park status response");
 }
