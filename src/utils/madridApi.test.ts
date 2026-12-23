@@ -224,6 +224,61 @@ test("browser and server use one status path and preserve the last successful ch
   assert.deepEqual(requests, ["/api/status", "https://example.org/api/status"]);
 });
 
+function slowDownload(data: unknown, onDownload: () => void) {
+  const body = new ReadableStream({
+    pull(controller) {
+      onDownload();
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(data)));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  return new Response(body, { headers: { Age: "59" } });
+}
+
+function mockDirectCheck(t: TestContext, feed: () => Response) {
+  const now = Date.parse("2026-08-14T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+  t.after(() => { Reflect.deleteProperty(globalThis, "window"); });
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url === "/api/status" ? url : new URL(url).hostname);
+    if (url !== "/api/status") return feed();
+    return new Response(null, {
+      status: 502, headers: { Date: new Date(now).toUTCString(), "X-Madrid-Status": "403" },
+    });
+  });
+  return { clock: { earliest: Date.now, latest: Date.now }, requests };
+}
+
+test("a direct check rejects an expired Madrid alert even if only one cache header is visible", async t => {
+  const headers = new Headers({ Age: "120" });
+  const { clock } = mockDirectCheck(t, () => Response.json(madrid(1), { headers }));
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
+  headers.delete("Age");
+  headers.set("Date", "Fri, 14 Aug 2026 09:58:00 GMT");
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
+});
+
+test("a direct alert with only a whole-second Age cannot certify the final half second", async t => {
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const { clock } = mockDirectCheck(t, () => {
+    elapsed += 500;
+    t.mock.timers.tick(500);
+    return Response.json(madrid(1), { headers: { Age: "59" } });
+  });
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
+});
+
+test("a direct alert can expire during the download even with a lagging browser clock", async t => {
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const { clock, requests } = mockDirectCheck(t, () => slowDownload(madrid(1), () => { elapsed += 2100; }));
+  await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
+  assert.deepEqual(requests, ["/api/status", "sigma.madrid.es"]);
+});
+
 test("response headers can prove expiry even when the browser's time estimate lags", async t => {
   const checkedAt = Date.parse(cachedReading.updated_at);
   const clock = { earliest: () => checkedAt + 58_500, latest: () => checkedAt + 59_900 };
@@ -323,14 +378,7 @@ test("sleep during a poll requires a new check before correcting the schedule", 
 test("a cached reading can expire while its response body downloads", async t => {
   let elapsed = 0;
   t.mock.method(performance, "now", () => elapsed);
-  const body = new ReadableStream({
-    pull(controller) {
-      elapsed += 2100;
-      controller.enqueue(new TextEncoder().encode(JSON.stringify(cachedReading)));
-      controller.close();
-    },
-  }, { highWaterMark: 0 });
-  t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { Age: "59" } }));
+  t.mock.method(globalThis, "fetch", async () => slowDownload(cachedReading, () => { elapsed += 2100; }));
   const clock = {
     earliest: () => Date.parse(cachedReading.updated_at) + 56_000 + elapsed,
     latest: () => Date.parse(cachedReading.updated_at) + 59_000 + elapsed,

@@ -38,14 +38,23 @@ graph LR
     Browser -->|Poll /api/status| CDN
     CDN -->|Miss or expiry| Status[Status function]
     Status -->|Check park alert| Madrid[Madrid City Council]
+    Browser -.->|Only if Madrid denied the server request| Madrid
 ```
 
 ### 2.1 Freshness
 
-- Only the status function contacts Madrid. Successful responses have a
+- The status function checks Madrid. Successful responses have a
   **60-second regional Vercel CDN lifetime**. Browsers must revalidate
   before reuse. There is no stale-while-revalidate period for park alerts.
   Different regions may check Madrid independently.
+- When Madrid returns HTTP 403, the status function returns an uncached
+  502 with `X-Madrid-Status: 403`. The server-rendered page and metadata
+  show status unavailable. On hydration or a poll, the browser can then
+  check the same public feed directly within the original ten-second deadline.
+  This sends the visitor's IP and origin to Madrid, without credentials or
+  a referrer. The browser uses the same alert validation as the server.
+  A successful direct reading stays in that tab. The next poll starts with
+  the shared API again.
 - Both locales and browser polls use the same path without query parameters
   for live checks. Production rendering uses the canonical site origin.
   Protected previews use their own `VERCEL_URL` and the server-side
@@ -57,14 +66,20 @@ graph LR
   (or navigation start if timing is missing). This can prompt an early check
   if the request spent time waiting to reach the server.
 - A poll checks the reading against the server clock estimates and the
-  response's `Date` and `Age` headers. The body download always counts toward
-  age. A delay before the headers arrive can occur on either leg of the
-  request. If the reply could have expired in transit and the browser cannot
-  confirm freshness, it checks the same URL once more within the original
-  ten-second deadline. When a whole-second cache header leaves the final
+  response's `Date` and `Age` headers. For a direct check, the browser uses
+  the uncached API error's `Date` plus elapsed time until Madrid's headers
+  arrive. It subtracts any age indicated by Madrid's visible `Date` or `Age`,
+  using the older estimate. CORS can hide either header, so the browser
+  requests the feed with `cache: no-store`. On both paths, the body download
+  counts toward age. If the browser cannot rule out expiry in transit, it
+  checks `/api/status` once more within the original ten-second deadline.
+  Only another qualifying denial triggers another direct Madrid request.
+  When a whole-second cache header leaves the final
   second uncertain, it lets that second elapse before checking again.
   A second uncertain reply yields status unavailable.
-  Known failures and expired readings go straight to the unavailable state.
+  A failed check or expired reading shows status unavailable. For the
+  HTTP 403 exception above, the browser check fails only if the direct
+  request also fails or cannot supply a valid, fresh reading.
 - A fresh reading skips the initial browser fetch. Active tabs poll every
   60 seconds, check overdue readings on focus or return to visibility, and
   recheck on reconnect. A change just after a successful check can take

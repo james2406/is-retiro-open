@@ -1,4 +1,5 @@
 import type { RetiroStatus } from "../types.js";
+import { MADRID_FEED_URL, parseMadridAlert } from "./madridFeed.js";
 import { getStatusType } from "./statusType.js";
 
 export const STATUS_MAX_AGE_MS = 60_000;
@@ -46,24 +47,52 @@ function simulationQuery(search?: string) {
   return query.size ? `?${query}` : "";
 }
 
-async function readStatus(url: string, init: RequestInit) {
-  const wallStart = Date.now();
-  const sentAt = performance.now();
-  const response = await fetch(url, init);
-  if (!response.ok) throw new Error(`Status check failed: HTTP ${response.status}`);
-  const headersAt = performance.now();
-  const data: unknown = await response.json();
-  if (!isReading(data)) throw new Error("Invalid park status response");
-
-  // The check predates caching. Age alone can prove expiry, even without
-  // Date. A proxy may refresh Date, so count the two independently.
-  const checkedAt = Date.parse(data.updated_at);
+function cacheHeaders(response: Response) {
   const date = Date.parse(response.headers.get("Date") ?? "");
   const age = Number(response.headers.get("Age"));
-  const ageAtHeaders = Math.max(
-    Number.isFinite(date) ? date - checkedAt : 0,
-    Number.isFinite(age) ? age * 1000 : 0,
-  );
+  return { date, ageMs: Number.isFinite(age) ? age * 1000 : 0 };
+}
+
+// A proxy can refresh Date independently of Age. Use the older estimate.
+function headerAge(ageMs: number, dateDifference: number) {
+  return Math.max(0, ageMs, Number.isFinite(dateDifference) ? dateDifference : 0);
+}
+
+async function readAlert(url: string, init: RequestInit) {
+  const response = await fetch(url, init);
+  const headersAt = performance.now();
+  const { date, ageMs } = cacheHeaders(response);
+  if (response.ok) {
+    const data: unknown = await response.json();
+    if (!isReading(data)) throw new Error("Invalid park status response");
+    const ageAtHeaders = headerAge(ageMs, date - Date.parse(data.updated_at));
+    return { data, headersAt, ageAtHeaders, estimatedCheck: false };
+  }
+
+  if (typeof window === "undefined" || url !== "/api/status" || response.status !== 502 ||
+      response.headers.get("X-Madrid-Status") !== "403" || !Number.isFinite(date) || ageMs !== 0) {
+    throw new Error(`Status check failed: HTTP ${response.status}`);
+  }
+
+  // Keep the original deadline, but never forward headers or credentials.
+  const direct = await fetch(MADRID_FEED_URL, {
+    signal: init.signal, redirect: "error", cache: "no-store",
+    credentials: "omit", referrerPolicy: "no-referrer",
+  });
+  const directHeadersAt = performance.now();
+  // Anchor the check to our server clock. CORS can hide either feed header.
+  const serverTime = date + Math.floor(directHeadersAt - headersAt);
+  const feed = cacheHeaders(direct);
+  const ageAtHeaders = headerAge(feed.ageMs, serverTime - feed.date);
+  const data = await parseMadridAlert(direct, serverTime - ageAtHeaders);
+  return { data, headersAt: directHeadersAt, ageAtHeaders, estimatedCheck: true };
+}
+
+async function measureAlertFreshness(url: string, init: RequestInit) {
+  const wallStart = Date.now();
+  const sentAt = performance.now();
+  const { data, headersAt, ageAtHeaders, estimatedCheck } = await readAlert(url, init);
+  const checkedAt = Date.parse(data.updated_at);
   const finishedAt = performance.now();
   const elapsed = finishedAt - sentAt;
   // The download is definitely part of the age. Time spent waiting for
@@ -71,6 +100,7 @@ async function readStatus(url: string, init: RequestInit) {
   return {
     data,
     checkedAt,
+    estimatedCheck,
     paused: Date.now() - wallStart > elapsed + 1000,
     minAge: ageAtHeaders + (finishedAt - headersAt),
     // Date and Age only report whole seconds.
@@ -88,9 +118,9 @@ export async function fetchRetiroStatus({
   const init: RequestInit = { headers, redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
 
   // If transit could have taken the reply past expiry, confirm once on
-  // the same cache key within the original timeout. Never retry a known error.
+  // the same cache key within the original timeout.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { data, checkedAt, minAge, maxAge, paused } = await readStatus(url, init);
+    const { data, checkedAt, estimatedCheck, minAge, maxAge, paused } = await measureAlertFreshness(url, init);
     const earliestAge = (clock?.earliest() ?? Date.now()) - checkedAt;
     if (Math.max(earliestAge, minAge) > STATUS_MAX_AGE_MS) break;
     // A suspended timer cannot bound this request or recalibrate the page.
@@ -98,7 +128,9 @@ export async function fetchRetiroStatus({
     // Server rendering has a local clock. A browser can rule out expiry
     // only when its upper estimate also agrees with the response headers.
     const latestAge = (clock?.latest() ?? Date.now()) - checkedAt;
-    const confirmedFresh = latestAge >= minAge && latestAge <= STATUS_MAX_AGE_MS;
+    // A check time inferred from whole-second headers cannot independently
+    // resolve their uncertainty.
+    const confirmedFresh = !estimatedCheck && latestAge >= minAge && latestAge <= STATUS_MAX_AGE_MS;
     if (!clock || maxAge <= STATUS_MAX_AGE_MS || confirmedFresh) {
       clock?.advance?.(checkedAt + minAge, checkedAt + maxAge);
       return data;

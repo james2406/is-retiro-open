@@ -619,6 +619,89 @@ test("the legacy URL redirects to the current reading and propagates outages", a
   assert.equal(unavailable.headers.get("cache-control"), "no-store");
 });
 
+const madridFeed = "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query";
+
+async function mockBrowserFeed(page, origin) {
+  const feed = {
+    code: 1,
+    checks: 0,
+    waitForCheck: () => page.waitForEvent("requestfinished",
+      request => request.url().startsWith(madridFeed + "?")),
+  };
+  await page.route(madridFeed + "?*", route => {
+    feed.checks++;
+    assert.equal(route.request().headers().referer, undefined);
+    return route.fulfill({
+      headers: { "Access-Control-Allow-Origin": origin },
+      json: { features: [{ attributes: {
+        ZONA_VERDE: "Jardines del Buen Retiro", ALERTA_DESCRIPCION: feed.code,
+      } }] },
+    });
+  });
+  return feed;
+}
+
+test("the next poll replaces a direct alert with the shared reading in the same tab", async t => {
+  const restored = setupProductionReading(t, 0, 6);
+  const origin = await serve(t, async () => new Response(null, { status: 502 }));
+  const page = await openPage(t);
+  await stubFailedWeather(page);
+  const feed = await mockBrowserFeed(page, origin);
+  await page.route("**/api/status", route => route.fulfill({
+    status: 502, headers: { Date: new Date(daytime).toUTCString(), "X-Madrid-Status": "403" },
+  }));
+  const direct = feed.waitForCheck();
+  await page.goto(origin + "/en");
+  await direct;
+  await page.clock.runFor(100);
+  const status = page.getByRole("status");
+  assert.equal(await status.getByRole("heading").innerText(), "OPEN");
+
+  restored.updated_at = "2026-01-15T12:01:00.000Z";
+  await page.route("**/api/status", route => route.fulfill({ json: restored }));
+  await advanceToNextPoll(t, page);
+  assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
+  assert.equal(await status.locator("time").getAttribute("datetime"), restored.updated_at);
+  assert.equal(feed.checks, 1);
+});
+
+test("Madrid 403 on the server recovers only from a valid direct browser check", async t => {
+  const origin = await startPreview(t);
+  let upstreamStatus = 403;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url).startsWith(origin + "/")) return request(url, init);
+    assert.equal(String(url).split("?")[0], madridFeed);
+    return new Response("Access Denied", { status: upstreamStatus });
+  });
+  const page = await openPage(t, { now: Date.now() + 5 * 3_600_000 });
+  await stubFailedWeather(page);
+  await page.route("**/api/status", route => route.continue());
+  const feed = await mockBrowserFeed(page, origin);
+  const heading = page.getByRole("status").getByRole("heading");
+  for (const [status, alert, expected, count] of [
+    [403, 1, "ABIERTO", 1], [403, 7, "CERRADO", 2],
+    [403, 0, "Estado no disponible", 3], [503, 1, "Estado no disponible", 3],
+  ]) {
+    upstreamStatus = status;
+    feed.code = alert;
+    const poll = page.waitForResponse(origin + "/api/status");
+    const direct = status === 403 && feed.waitForCheck();
+    const html = await page.goto(origin + "/?time=day");
+    assert.match(await html.text(), />Estado no disponible<\/h1>/);
+    const response = await poll;
+    assert.equal(response.status(), 502);
+    assert.equal(response.headers()["x-madrid-status"], status === 403 ? "403" : undefined);
+    if (direct) await direct;
+    await page.clock.runFor(100);
+    assert.equal(await heading.innerText(), expected);
+    assert.equal(feed.checks, count);
+    if (expected !== "Estado no disponible") {
+      const checkedAt = await page.locator("main time").getAttribute("datetime");
+      assert.ok(Math.abs(Date.parse(checkedAt) - Date.now()) < 5000);
+    }
+  }
+});
+
 test("an expired API reading stays unavailable through startup until a new check succeeds", async t => {
   const expired = setupProductionReading(t, 60_001, 6);
   const origin = await serve(t, async () => Response.json(expired));
