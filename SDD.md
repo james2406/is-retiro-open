@@ -51,11 +51,18 @@ requests. Reconsider shared checks if Vercel can reliably reach Madrid again.
 
 Use `Europe/Madrid` throughout. Regular hours start at 06:00 inclusive and
 end at 22:00 October–March or midnight April–September, exclusive. The
-browser advances the server time by elapsed device time since page load,
-including sleep. It recalculates the schedule on wake, focus, visibility
-changes and reconnection before checking either service. There is no clock
-request. Changing the device clock during a visit can skew this estimate
-until reload.
+browser uses navigation timing to bound the time between server rendering
+and parsing the page. The server rendered after the request started and
+before the first response byte arrived. Without those timings, the browser
+uses the full navigation duration up to parsing as the upper bound.
+
+Both estimates advance by elapsed device time, including sleep. The browser
+checks only when both estimates fall in the same period of regular hours.
+This can delay opening checks or bring closure forward by the uncertainty
+in delivery time. The tab recalculates the schedule on wake, focus,
+visibility changes and reconnection before checking either service.
+There is no clock request. Changing the device clock during a visit can
+skew the estimate until reload.
 
 - During regular hours, the visible heading and polite status announcement
   begin with **Comprobando estado…** or **Checking status…**. Hydration
@@ -400,7 +407,10 @@ The warning data is a TAR archive containing CAP (Common Alerting Protocol) XML 
 #### Client-Side Fetch via Proxy API
 
 During regular hours the browser requests weather warnings after hydration
-through the independent AEMET proxy. Park checks proceed independently.
+through the independent AEMET proxy. A tab that starts offline requests
+weather as soon as it is visible and online during regular hours. Skipping
+a check preserves the last successful advisory for that period without
+renewing its cache lifetime. Park checks proceed independently.
 
 **Why a proxy:**
 

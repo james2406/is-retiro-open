@@ -200,3 +200,37 @@ test("a reply after sleeping through closing and opening triggers a new check wi
   assert.equal(await page.locator("main time, main aside").count(), 0);
   assert.equal(requests.park, 3);
 });
+
+for (const season of [winter, summer]) {
+  test(season.path + " skips both checks when page delivery crosses closing", async t => {
+    const start = new Date(Date.parse(season.start) - 2000).toISOString();
+    const { page, requests } = await visit(t, { ...season, start }, {
+      deliveryMs: 5000, onPark: route => answer(route, 1),
+    });
+    await page.clock.runFor(100);
+    assert.deepEqual(requests, { park: 0, weather: 0 });
+    await assertClosed(page, season);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.clock.runFor(60_000);
+    assert.deepEqual(requests, { park: 0, weather: 0 });
+  });
+}
+
+test("delivery time counts towards the closing timer while the tab stays open", async t => {
+  const start = "2026-07-15T21:59:50Z";
+  const { page, requests } = await visit(t, { ...summer, start }, {
+    deliveryMs: 5000, onPark: route => answer(route, 1),
+  });
+  await page.getByRole("heading", { name: "OPEN", exact: true }).waitFor();
+  await page.clock.runFor(5000);
+  await assertClosed(page, summer);
+  assert.deepEqual(requests, { park: 1, weather: 1 });
+});
+
+test("a slow navigation cannot start park or weather checks before opening", async t => {
+  const start = "2026-01-16T04:59:50Z";
+  const { page, requests } = await visit(t, { ...winter, start }, { deliveryMs: 5000 });
+  await page.clock.runFor(4900);
+  await assertClosed(page, winter);
+  assert.deepEqual(requests, { park: 0, weather: 0 });
+});

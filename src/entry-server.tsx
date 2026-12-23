@@ -38,7 +38,8 @@ export async function servePage(
   const html = pageMetadata(template, locale, initialHours, siteOrigin)
     .replaceAll("__THEME__", theme.bgColor)
     .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)};
-      window.__INITIAL_PAGE__.timing.loadedAt=Date.now()</script>`)
+      window.__INITIAL_PAGE__.timing.loadedAt=Date.now();
+      window.__INITIAL_PAGE__.timing.parsedAt=performance.now()</script>`)
     .replace("<!--app-html-->", () => markup);
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");

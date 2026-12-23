@@ -433,3 +433,24 @@ test("direct Madrid alerts preserve the palette, restrictions, weather advisory 
   assert.equal(await effectiveOpacity(/Last successful check/), 1);
   assert.equal(await effectiveOpacity(/Check official site/), 1);
 });
+
+test("HTML held in transit past winter closing cannot trigger either feed", async t => {
+  const origin = await serve(t);
+  t.mock.timers.setTime(Date.parse("2026-01-15T20:59:59.900Z"));
+  // Keep Chromium's native navigation timings. Hold the already-rendered
+  // document across 22:00 Madrid time before delivering its first byte.
+  const page = await openPage(t, { realClock: true });
+  await page.route(origin + "/en", async route => {
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await route.fulfill({ response });
+  });
+  const requests = [];
+  await page.route(/sigma\.madrid\.es|\/api\/aemet-warnings/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto(origin + "/en");
+  await page.getByRole("status").getByRole("heading", { name: "Closed outside regular hours" }).waitFor();
+  assert.deepEqual(requests, []);
+});

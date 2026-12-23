@@ -13,7 +13,8 @@ before(async () => { browser = await launchChromium(); });
 after(async () => browser?.close());
 
 export async function visit(t, { path, start }, {
-  javaScriptEnabled = true, hidden = false, offlineAtHydration = false, onPark, onWeather, waitForCheck = false,
+  javaScriptEnabled = true, hidden = false, offlineAtHydration = false,
+  deliveryMs = 0, onPark, onWeather, waitForCheck = false,
 } = {}) {
   const now = Date.parse(start);
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -62,6 +63,14 @@ export async function visit(t, { path, start }, {
   if (offlineAtHydration) {
     await page.route("**/assets/*.js", async route => {
       await page.context().setOffline(true);
+      await route.fallback();
+    }, { times: 1 });
+  }
+  if (deliveryMs) {
+    // Hold a parser-blocking resource so the server-rendered page ages
+    // before its inline time reference can run.
+    await page.route("**/assets/*.css", async route => {
+      await page.clock.runFor(deliveryMs);
       await route.fallback();
     }, { times: 1 });
   }
