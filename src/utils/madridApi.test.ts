@@ -235,7 +235,7 @@ function slowDownload(data: unknown, onDownload: () => void) {
   return new Response(body, { headers: { Age: "59" } });
 }
 
-function mockDirectCheck(t: TestContext, feed: () => Response) {
+function mockDirectCheck(t: TestContext, feed: () => Response, denialAge?: string) {
   const now = Date.parse("2026-08-14T10:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now });
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
@@ -244,20 +244,50 @@ function mockDirectCheck(t: TestContext, feed: () => Response) {
   t.mock.method(globalThis, "fetch", async (url: string) => {
     requests.push(url === "/api/status" ? url : new URL(url).hostname);
     if (url !== "/api/status") return feed();
-    return new Response(null, {
-      status: 502, headers: { Date: new Date(now).toUTCString(), "X-Madrid-Status": "403" },
-    });
+    const headers = new Headers({ Date: new Date(now).toUTCString(), "X-Madrid-Status": "403" });
+    if (denialAge !== undefined) headers.set("Age", denialAge);
+    return new Response(null, { status: 502, headers });
   });
   return { clock: { earliest: Date.now, latest: Date.now }, requests };
 }
 
-test("a direct check rejects an expired Madrid alert even if only one cache header is visible", async t => {
+test("a direct check needs a readable Age or an explicit no-store directive", async t => {
+  const headers = new Headers();
+  const { clock } = mockDirectCheck(t, () => Response.json(madrid(1), { headers }));
+  const unavailable = () => assert.rejects(fetchRetiroStatus({ clock }), /Cannot verify Madrid alert freshness/);
+  await unavailable();
+  headers.set("Date", new Date().toUTCString()); // A proxy can refresh Date independently.
+  await unavailable();
+  for (const age of ["", "invalid", "-1", "0.5"]) {
+    headers.set("Age", age);
+    await unavailable();
+  }
+  headers.set("Age", "0");
+  assert.equal((await fetchRetiroStatus({ clock })).code, 1);
+  headers.delete("Age");
+  headers.delete("Date");
+  for (const policy of ["no-cache", "x-no-store", 'private="foo, no-store, bar"', "public, \u00a0no-store"]) {
+    headers.set("Cache-Control", policy);
+    await unavailable();
+  }
+  headers.set("Cache-Control", "max-age=0, NO-STORE, no-cache");
+  assert.equal((await fetchRetiroStatus({ clock })).code, 1);
+});
+
+test("a direct check rejects an expired Madrid alert even if only one of Date or Age is visible", async t => {
   const headers = new Headers({ Age: "120" });
   const { clock } = mockDirectCheck(t, () => Response.json(madrid(1), { headers }));
   await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
   headers.delete("Age");
+  headers.set("Cache-Control", "no-store");
   headers.set("Date", "Fri, 14 Aug 2026 09:58:00 GMT");
   await assert.rejects(fetchRetiroStatus({ clock }), /Expired park status response/);
+});
+
+test("a malformed Age on the API denial cannot trigger a direct check", async t => {
+  const { clock, requests } = mockDirectCheck(t, () => Response.json(madrid(1)), "120.5");
+  await assert.rejects(fetchRetiroStatus({ clock }), /HTTP 502/);
+  assert.deepEqual(requests, ["/api/status"]);
 });
 
 test("a direct alert with only a whole-second Age cannot certify the final half second", async t => {

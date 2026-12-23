@@ -69,9 +69,12 @@ graph LR
   response's `Date` and `Age` headers. For a direct check, the browser uses
   the uncached API error's `Date` plus elapsed time until Madrid's headers
   arrive. It subtracts any age indicated by Madrid's visible `Date` or `Age`,
-  using the older estimate. CORS can hide either header, so the browser
-  requests the feed with `cache: no-store`. On both paths, the body download
-  counts toward age. If the browser cannot rule out expiry in transit, it
+  using the older estimate. The browser requests the feed with `cache: no-store`.
+  If `Age` is missing, hidden by CORS or malformed, the direct response must
+  explicitly include `no-store` in `Cache-Control`. A proxy can refresh `Date`
+  independently, so a recent date alone cannot establish freshness.
+  On both paths, the body download counts toward age. If the browser
+  cannot rule out expiry in transit, it
   checks `/api/status` once more within the original ten-second deadline.
   Only another qualifying denial triggers another direct Madrid request.
   When a whole-second cache header leaves the final

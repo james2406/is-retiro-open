@@ -49,8 +49,13 @@ function simulationQuery(search?: string) {
 
 function cacheHeaders(response: Response) {
   const date = Date.parse(response.headers.get("Date") ?? "");
-  const age = Number(response.headers.get("Age"));
-  return { date, ageMs: Number.isFinite(age) ? age * 1000 : 0 };
+  const age = response.headers.get("Age");
+  const seconds = Number(age);
+  return {
+    date,
+    ageMs: Number.isFinite(seconds) ? seconds * 1000 : 0,
+    readableAge: age !== null && /^\d+$/.test(age) && Number.isFinite(seconds),
+  };
 }
 
 // A proxy can refresh Date independently of Age. Use the older estimate.
@@ -58,10 +63,17 @@ function headerAge(ageMs: number, dateDifference: number) {
   return Math.max(0, ageMs, Number.isFinite(dateDifference) ? dateDifference : 0);
 }
 
+function hasNoStore(headers: Headers) {
+  // Quoted field lists such as private="foo, no-store, bar" are one directive.
+  const policy = headers.get("Cache-Control") ?? "";
+  const directives = policy.replace(/"(?:\\.|[^"\\])*(?:"|$)/g, '""');
+  return /(?:^|,)[ \t]*no-store[ \t]*(?:,|$)/i.test(directives);
+}
+
 async function readAlert(url: string, init: RequestInit) {
   const response = await fetch(url, init);
   const headersAt = performance.now();
-  const { date, ageMs } = cacheHeaders(response);
+  const { date, ageMs, readableAge } = cacheHeaders(response);
   if (response.ok) {
     const data: unknown = await response.json();
     if (!isReading(data)) throw new Error("Invalid park status response");
@@ -70,7 +82,8 @@ async function readAlert(url: string, init: RequestInit) {
   }
 
   if (typeof window === "undefined" || url !== "/api/status" || response.status !== 502 ||
-      response.headers.get("X-Madrid-Status") !== "403" || !Number.isFinite(date) || ageMs !== 0) {
+      response.headers.get("X-Madrid-Status") !== "403" || !Number.isFinite(date) ||
+      (response.headers.has("Age") && (!readableAge || ageMs !== 0))) {
     throw new Error(`Status check failed: HTTP ${response.status}`);
   }
 
@@ -83,6 +96,10 @@ async function readAlert(url: string, init: RequestInit) {
   // Anchor the check to our server clock. CORS can hide either feed header.
   const serverTime = date + Math.floor(directHeadersAt - headersAt);
   const feed = cacheHeaders(direct);
+  // Date alone cannot rule out a cached reply if a proxy refreshed it.
+  if (!feed.readableAge && !hasNoStore(direct.headers)) {
+    throw new Error("Cannot verify Madrid alert freshness");
+  }
   const ageAtHeaders = headerAge(feed.ageMs, serverTime - feed.date);
   const data = await parseMadridAlert(direct, serverTime - ageAtHeaders);
   return { data, headersAt: directHeadersAt, ageAtHeaders, estimatedCheck: true };

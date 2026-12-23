@@ -624,6 +624,7 @@ const madridFeed = "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/
 async function mockBrowserFeed(page, origin) {
   const feed = {
     code: 1,
+    headers: { "Cache-Control": "max-age=0, no-cache, no-store" },
     checks: 0,
     waitForCheck: () => page.waitForEvent("requestfinished",
       request => request.url().startsWith(madridFeed + "?")),
@@ -632,7 +633,7 @@ async function mockBrowserFeed(page, origin) {
     feed.checks++;
     assert.equal(route.request().headers().referer, undefined);
     return route.fulfill({
-      headers: { "Access-Control-Allow-Origin": origin },
+      headers: { "Access-Control-Allow-Origin": origin, ...feed.headers },
       json: { features: [{ attributes: {
         ZONA_VERDE: "Jardines del Buen Retiro", ALERTA_DESCRIPCION: feed.code,
       } }] },
@@ -641,28 +642,43 @@ async function mockBrowserFeed(page, origin) {
   return feed;
 }
 
-test("the next poll replaces a direct alert with the shared reading in the same tab", async t => {
-  const restored = setupProductionReading(t, 0, 6);
+async function openAfterMadridDenial(t, path, feedHeaders) {
+  setupProductionReading(t, 0);
   const origin = await serve(t, async () => new Response(null, { status: 502 }));
   const page = await openPage(t);
   await stubFailedWeather(page);
   const feed = await mockBrowserFeed(page, origin);
+  if (feedHeaders) feed.headers = feedHeaders;
   await page.route("**/api/status", route => route.fulfill({
     status: 502, headers: { Date: new Date(daytime).toUTCString(), "X-Madrid-Status": "403" },
   }));
   const direct = feed.waitForCheck();
-  await page.goto(origin + "/en");
+  await page.goto(origin + path);
   await direct;
   await page.clock.runFor(100);
-  const status = page.getByRole("status");
+  return { page, feed, status: page.getByRole("status") };
+}
+
+test("the next poll replaces a direct alert with the shared reading in the same tab", async t => {
+  const { page, feed, status } = await openAfterMadridDenial(t, "/en");
   assert.equal(await status.getByRole("heading").innerText(), "OPEN");
 
-  restored.updated_at = "2026-01-15T12:01:00.000Z";
+  const restored = { ...reading(6), updated_at: "2026-01-15T12:01:00.000Z" };
   await page.route("**/api/status", route => route.fulfill({ json: restored }));
   await advanceToNextPoll(t, page);
   assert.equal(await status.getByRole("heading").innerText(), "CLOSED");
   assert.equal(await status.locator("time").getAttribute("datetime"), restored.updated_at);
   assert.equal(feed.checks, 1);
+});
+
+test("a cacheable direct reply with CORS-hidden freshness headers stays unavailable", async t => {
+  const { status } = await openAfterMadridDenial(t, "/", {
+    "Cache-Control": "public, max-age=300",
+    Age: "120",
+    Date: new Date(daytime - 120_000).toUTCString(),
+  });
+  assert.equal(await status.getByRole("heading").innerText(), "Estado no disponible");
+  assert.equal(await status.locator("time").count(), 0);
 });
 
 test("Madrid 403 on the server recovers only from a valid direct browser check", async t => {
