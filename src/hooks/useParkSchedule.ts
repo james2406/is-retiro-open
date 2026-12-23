@@ -12,7 +12,7 @@ export interface PageTiming {
 
 function pageClock(timing?: PageTiming) {
   if (!timing || timing.loadedAt === undefined || timing.parsedAt === undefined) {
-    return { now: Date.now, uncertainty: 0 };
+    return { now: Date.now, uncertaintyMs: 0 };
   }
   const { renderedAt, loadedAt, parsedAt } = timing;
   const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -21,25 +21,29 @@ function pageClock(timing?: PageTiming) {
   const sent = navigation?.requestStart ?? 0;
   const received = navigation?.responseStart || parsedAt;
   const earliest = renderedAt + Math.max(0, Math.floor(parsedAt - received));
-  const latest = renderedAt + Math.max(0, Math.ceil(parsedAt - sent));
+  // Some devices pause performance.now() during sleep. Include wall time
+  // since navigation when bounding how late the page could have arrived.
+  const wallElapsed = performance.timeOrigin ? loadedAt - performance.timeOrigin : 0;
+  const latest = renderedAt + Math.ceil(Math.max(parsedAt, wallElapsed) - sent);
   return {
     // Wall time advances during sleep, regardless of the device's time zone or offset.
     now: () => earliest + (Date.now() - loadedAt),
-    uncertainty: latest - earliest,
+    uncertaintyMs: Math.max(0, latest - earliest),
   };
 }
 
-function scheduleAt(earliest: number, uncertainty: number) {
+function currentSchedule(clock: ReturnType<typeof pageClock>) {
+  const earliest = clock.now();
   const hours = resolveParkHours(new Date(earliest));
   // Wait for the earliest estimate to reach opening. Stop as soon as the
   // latest estimate could be outside this checking period.
-  if (!hours.period) return { hours, time: earliest };
-  const latest = earliest + uncertainty;
+  if (!hours.period) return { hours, timerReferenceMs: earliest };
+  const latest = earliest + clock.uncertaintyMs;
   const end = resolveParkHours(new Date(latest));
   if (end.period !== hours.period) {
-    return { hours: { ...end, state: "closed_for_night" as const, period: null }, time: earliest };
+    return { hours: { ...end, state: "closed_for_night" as const, period: null }, timerReferenceMs: earliest };
   }
-  return { hours: end, time: latest };
+  return { hours: end, timerReferenceMs: latest };
 }
 
 function useParkHours(initial: ParkHoursInfo, clock: ReturnType<typeof pageClock>, fixed?: boolean) {
@@ -51,9 +55,9 @@ function useParkHours(initial: ParkHoursInfo, clock: ReturnType<typeof pageClock
     let timer: number;
     function update() {
       window.clearTimeout(timer);
-      const { hours, time } = scheduleAt(clock.now(), clock.uncertainty);
+      const { hours, timerReferenceMs } = currentSchedule(clock);
       setHours(hours);
-      timer = window.setTimeout(update, 60_000 - (time % 60_000));
+      timer = window.setTimeout(update, 60_000 - (timerReferenceMs % 60_000));
     }
     update();
     const unsubscribe = onPageResume(update);
@@ -66,7 +70,7 @@ function useParkHours(initial: ParkHoursInfo, clock: ReturnType<typeof pageClock
   // A response can settle before any delayed timers or wake events.
   const confirmPeriod = useCallback(() => {
     if (fixed) return true;
-    const { hours: current } = scheduleAt(clock.now(), clock.uncertainty);
+    const { hours: current } = currentSchedule(clock);
     if (current.period === hours.period) return true;
     setHours(current);
     return false;
@@ -98,7 +102,7 @@ export function useParkSchedule(initialHours: ParkHoursInfo, timing?: PageTiming
   // The tab may already be offline before the query client subscribes.
   const available = useSyncExternalStore(subscribeToAvailability, isAvailable, () => false);
   const enabled = period !== null && available;
-  return { parkHours, period, now: clock.now, enabled, canCheck, confirmPeriod };
+  return { parkHours, period, clock, enabled, canCheck, confirmPeriod };
 }
 
 export type ParkSchedule = ReturnType<typeof useParkSchedule>;

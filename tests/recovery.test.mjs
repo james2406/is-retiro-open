@@ -268,6 +268,14 @@ test("an older cached alert cannot replace a newer check after a brief disconnec
   assert.equal(await history.count(), 0);
 });
 
+async function reconnectWithAdvisory(page, weatherResponse) {
+  const status = page.getByRole("status");
+  await Promise.all([page.context().setOffline(false), weatherResponse]);
+  await status.getByRole("heading", { name: "OPEN" }).waitFor();
+  await page.clock.runFor(100);
+  await status.getByText(/Active warning/).waitFor();
+}
+
 test("a tab offline at hydration checks AEMET as soon as it reconnects", async t => {
   const { page, requests } = await visit(t, { path: "/en", start: "2026-07-04T10:00:00Z" }, {
     offlineAtHydration: true,
@@ -278,11 +286,9 @@ test("a tab offline at hydration checks AEMET as soon as it reconnects", async t
   await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
   assert.deepEqual(requests, { park: 0, weather: 0 });
 
-  await page.context().setOffline(false);
-  await status.getByRole("heading", { name: "OPEN" }).waitFor();
-  await page.clock.runFor(100);
+  const weather = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/aemet-warnings"));
+  await reconnectWithAdvisory(page, weather);
   assert.deepEqual(requests, { park: 1, weather: 1 });
-  await status.getByText(/Active warning/).waitFor();
 });
 
 test("an offline weather interval cannot clear an active advisory", async t => {
@@ -300,7 +306,21 @@ test("an offline weather interval cannot clear an active advisory", async t => {
   await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
   await page.clock.runFor(121_000);
   assert.deepEqual(requests, { park: 1, weather: 1 });
-  await page.context().setOffline(false);
-  await status.getByRole("heading", { name: "OPEN" }).waitFor();
-  await status.getByText(/Active warning/).waitFor();
+  await reconnectWithAdvisory(page);
+});
+
+test("delivery uncertainty cannot make an expired Madrid Date look fresh", async t => {
+  const { page } = await visit(t, { path: "/en", start: "2026-07-04T10:00:00Z" }, {
+    sleepMs: 5000,
+    onPark: route => route.fulfill({
+      headers: {
+        "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Date",
+        "Cache-Control": "no-store", Date: "Sat, 04 Jul 2026 09:59:03 GMT",
+      },
+      json: { features: [{ attributes: { ZONA_VERDE: "Retiro", ALERTA_DESCRIPCION: 1 } }] },
+    }),
+  });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  assert.equal(await page.locator("main time").count(), 0);
 });

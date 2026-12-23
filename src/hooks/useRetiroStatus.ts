@@ -13,7 +13,7 @@ export type ParkStatus = CheckResult | { kind: "checking" } | { kind: "scheduled
 const MISSED_REFRESH_MS = STATUS_MAX_AGE_MS + REQUEST_TIMEOUT_MS;
 
 export function useRetiroStatus(
-  { canCheck, confirmPeriod, now, period }: ParkSchedule,
+  { canCheck, confirmPeriod, clock, period }: ParkSchedule,
   simulation?: ParkSimulation,
 ): ParkStatus {
   const [result, setResult] = useState<{ period: string; status: CheckResult } | null>(null);
@@ -23,6 +23,7 @@ export function useRetiroStatus(
       setResult(null);
       return;
     }
+    const { now } = clock;
     let timer: number | undefined;
     let startedAt = 0;
     let offlineTick: number | undefined;
@@ -56,7 +57,7 @@ export function useRetiroStatus(
       timer = window.setTimeout(() => check(), STATUS_MAX_AGE_MS);
       pending = new AbortController();
       const { signal } = pending;
-      const next = await fetchRetiroStatus({ now, signal, simulation }).catch(() => null);
+      const next = await fetchRetiroStatus({ ...clock, signal, simulation }).catch(() => null);
       if (signal.aborted || !confirmPeriod()) return;
       pending = undefined;
       if (now() - startedAt >= STATUS_MAX_AGE_MS) {
@@ -108,7 +109,7 @@ export function useRetiroStatus(
       window.removeEventListener("offline", offline);
       unsubscribe();
     };
-  }, [canCheck, confirmPeriod, now, period, simulation]);
+  }, [canCheck, confirmPeriod, clock, period, simulation]);
 
   // A new period must never render the last period's answer, even before
   // React has cleaned up the previous effect.

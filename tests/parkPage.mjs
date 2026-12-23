@@ -14,7 +14,7 @@ after(async () => browser?.close());
 
 export async function visit(t, { path, start }, {
   javaScriptEnabled = true, hidden = false, offlineAtHydration = false,
-  deliveryMs = 0, onPark, onWeather, waitForCheck = false,
+  deliveryMs = 0, sleepMs = 0, onPark, onWeather, waitForCheck = false,
 } = {}) {
   const now = Date.parse(start);
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -66,11 +66,12 @@ export async function visit(t, { path, start }, {
       await route.fallback();
     }, { times: 1 });
   }
-  if (deliveryMs) {
+  if (deliveryMs || sleepMs) {
     // Hold a parser-blocking resource so the server-rendered page ages
     // before its inline time reference can run.
     await page.route("**/assets/*.css", async route => {
-      await page.clock.runFor(deliveryMs);
+      if (deliveryMs) await page.clock.runFor(deliveryMs);
+      if (sleepMs) await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + sleepMs);
       await route.fallback();
     }, { times: 1 });
   }

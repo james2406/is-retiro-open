@@ -56,7 +56,8 @@ and parsing the page. The server rendered after the request started and
 before the first response byte arrived. Without those timings, the browser
 uses the full navigation duration up to parsing as the upper bound.
 
-Both estimates advance by elapsed device time, including sleep. The browser
+The upper bound includes device sleep during delivery. After parsing,
+both estimates advance by elapsed device time, including sleep. The browser
 checks only when both estimates fall in the same period of regular hours.
 This can delay opening checks or bring closure forward by the uncertainty
 in delivery time. The tab recalculates the schedule on wake, focus,
@@ -162,7 +163,9 @@ keeps the verified answer and its original check time visible for up to the
 ten-second request deadline, including the body download.
 
 Use the page time reference when the headers arrive. Take the older age
-estimate from Madrid's visible `Date` and `Age`. When `Age` is missing,
+estimate from Madrid's visible `Date` and `Age`. Check a visible `Date`
+against the latest possible time, and use the earlier bound to avoid
+overstating how recently the check succeeded. When `Age` is missing,
 hidden by CORS or malformed, require an explicit `no-store` directive in
 the response's `Cache-Control`. An intermediary can refresh `Date` alone.
 Allow for whole-second header precision, transit and body download when

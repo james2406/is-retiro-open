@@ -9,6 +9,7 @@ export type ParkSimulation = number | "random" | "unavailable";
 interface StatusRequest {
   simulation?: ParkSimulation;
   now: () => number;
+  uncertaintyMs?: number;
   signal?: AbortSignal;
 }
 
@@ -19,17 +20,21 @@ function hasNoStore(headers: Headers) {
   return /(?:^|,)[ \t]*no-store[ \t]*(?:,|$)/i.test(directives);
 }
 
-function responseAge(headers: Headers, now: number) {
-  const age = headers.get("Age");
-  const readableAge = age !== null && /^\d+$/.test(age);
+function responseAge(headers: Headers, now: number, uncertaintyMs: number) {
+  const rawAge = headers.get("Age");
+  const readableAge = rawAge !== null && /^\d+$/.test(rawAge);
   // A proxy can refresh Date independently. CORS may hide Age entirely.
   if (!readableAge && !hasNoStore(headers)) {
     throw new Error("Cannot verify Madrid alert freshness");
   }
   const date = Date.parse(headers.get("Date") ?? "");
   // Even a malformed numeric Age can disprove freshness.
-  const ageMs = Number(age) * 1000;
-  return Math.max(0, Number.isNaN(ageMs) ? 0 : ageMs, Number.isFinite(date) ? now - date : 0);
+  const ageMs = Number(rawAge) * 1000;
+  const age = Math.max(0, Number.isNaN(ageMs) ? 0 : ageMs, Number.isFinite(date) ? now - date : 0);
+  // Only an absolute Date depends on our estimate of Madrid time. Use
+  // the latest possible time to reject stale data, never to date a check.
+  const maxAge = Number.isFinite(date) ? Math.max(age, now + uncertaintyMs - date) : age;
+  return { age, maxAge };
 }
 
 function simulatedReading(simulation: ParkSimulation, now: number) {
@@ -47,12 +52,13 @@ function simulatedReading(simulation: ParkSimulation, now: number) {
   return parseMadridAlert(Response.json({ features: [{ attributes }] }), now);
 }
 
-export async function fetchRetiroStatus({ now, signal, simulation }: StatusRequest): Promise<RetiroStatus> {
+export async function fetchRetiroStatus(request: StatusRequest): Promise<RetiroStatus> {
+  const { now, signal, simulation } = request;
   if (simulation !== undefined) return simulatedReading(simulation, now());
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await checkAlert(now, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+    return await checkAlert(request, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
   } catch (error) {
     // Headers alone can invalidate a response while its body is still arriving.
     controller.abort();
@@ -62,7 +68,7 @@ export async function fetchRetiroStatus({ now, signal, simulation }: StatusReque
   }
 }
 
-async function checkAlert(now: () => number, signal: AbortSignal) {
+async function checkAlert({ now, uncertaintyMs = 0 }: StatusRequest, signal: AbortSignal) {
   const sent = now();
   const start = performance.now();
   const response = await fetch(MADRID_FEED_URL, {
@@ -70,14 +76,14 @@ async function checkAlert(now: () => number, signal: AbortSignal) {
     credentials: "omit", referrerPolicy: "no-referrer",
   });
   const received = now();
-  const age = responseAge(response.headers, received);
-  if (age > STATUS_MAX_AGE_MS) throw new Error("Expired park status response");
+  const { age, maxAge } = responseAge(response.headers, received, uncertaintyMs);
+  if (maxAge > STATUS_MAX_AGE_MS) throw new Error("Expired park status response");
   const reading = await parseMadridAlert(response, received - age);
   // Whole-second headers may understate the age by a second. Count the
   // entire round trip, including the body and time spent asleep.
   const elapsed = Math.max(performance.now() - start, now() - sent);
   signal.throwIfAborted();
   if (elapsed >= REQUEST_TIMEOUT_MS) throw new Error("Madrid check timed out");
-  if (age + 1000 + elapsed > STATUS_MAX_AGE_MS) throw new Error("Expired park status response");
+  if (maxAge + 1000 + elapsed > STATUS_MAX_AGE_MS) throw new Error("Expired park status response");
   return reading;
 }

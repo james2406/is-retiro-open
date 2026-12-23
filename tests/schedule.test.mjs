@@ -234,3 +234,13 @@ test("a slow navigation cannot start park or weather checks before opening", asy
   await assertClosed(page, winter);
   assert.deepEqual(requests, { park: 0, weather: 0 });
 });
+
+test("sleep before the inline script runs counts towards closing", async t => {
+  const start = "2026-01-15T20:59:58Z";
+  const { page, requests } = await visit(t, { ...winter, start }, {
+    sleepMs: 5000, onPark: route => answer(route, 1),
+  });
+  await page.clock.runFor(100);
+  assert.deepEqual(requests, { park: 0, weather: 0 });
+  await assertClosed(page, winter);
+});
