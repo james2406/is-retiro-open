@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { RetiroStatus } from "../types";
-import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
+import { fetchRetiroStatus, STATUS_MAX_AGE_MS, type ParkSimulation } from "../utils/madridApi";
 
 const queryKey = ["retiroStatus"];
 
@@ -36,34 +35,13 @@ function serverTimeBounds(timing?: PageTiming) {
   return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
 }
 
-export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
-  const [serverNow, setServerNow] = useState(() => serverTimeBounds(timing));
+export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming) {
+  const [serverNow] = useState(() => serverTimeBounds(timing));
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
     queryKey,
-    queryFn: ({ signal }) => fetchRetiroStatus({
-      clock: {
-        ...serverNow,
-        advance(earliest, latest) {
-          if (signal.aborted || !timing) return;
-          const previousUpper = serverNow.latest();
-          const previousLower = serverNow.earliest();
-          if (earliest <= previousLower && Number.isFinite(previousUpper)) return;
-
-          // Recover after sleep without letting an older cached reply rewind time.
-          const elapsed = performance.now();
-          const lower = Math.max(earliest, previousLower);
-          const upper = Number.isFinite(previousUpper) && previousUpper >= lower
-            ? Math.min(latest, previousUpper) : latest;
-          setServerNow(elapsedClock(lower - elapsed, Math.max(lower, upper) - elapsed));
-        },
-      },
-    }),
+    queryFn: ({ signal }) => fetchRetiroStatus({ now: serverNow.earliest, signal, simulation }),
     retry: false,
-    initialData: initialData ?? undefined,
-    initialDataUpdatedAt: initialData
-      ? Date.now() - (serverNow.latest() - Date.parse(initialData.updated_at))
-      : undefined,
     staleTime: STATUS_MAX_AGE_MS,
     refetchInterval: STATUS_MAX_AGE_MS,
     refetchOnWindowFocus: false,
@@ -113,6 +91,7 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
 
   const unavailable = disconnected || isError;
   return {
+    checking: !unavailable && !data,
     now: serverNow.earliest,
     data: unavailable ? null : data ?? null,
     previous: unavailable ? data ?? null : null,

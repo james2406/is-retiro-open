@@ -6,13 +6,13 @@ import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
 import { SuruAd } from "./components/SuruAd";
 import { getTranslations } from "./i18n";
-import type { RetiroStatus } from "./types";
+import type { ParkSimulation } from "./utils/madridApi";
 import type { Locale } from "./i18n";
 import { resolvePrimaryStatus } from "./utils/primaryStatus";
 import { resolveParkHours, type ParkHoursInfo } from "./utils/parkHours";
 
 export interface AppProps {
-  initialData: RetiroStatus | null;
+  simulation?: ParkSimulation;
   locale: Locale;
   initialHours: ParkHoursInfo;
   fixedHours?: boolean;
@@ -42,8 +42,8 @@ function useParkHours(initial: ParkHoursInfo, serverNow: () => number, fixed?: b
   return hours;
 }
 
-function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps) {
-  const { data, previous, now } = useRetiroStatus(initialData, timing);
+function App({ simulation, locale, initialHours, fixedHours, timing }: AppProps) {
+  const { data, previous, checking, now } = useRetiroStatus(simulation, timing);
   const weatherWarnings = useWeatherWarnings();
   const parkHours = useParkHours(initialHours, now, fixedHours);
   const t = getTranslations(locale);
@@ -81,6 +81,7 @@ function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps
 
         {/* Main Status Card */}
         <StatusCard
+          checking={checking}
           data={data}
           previous={previous}
           weatherWarnings={weatherWarnings}

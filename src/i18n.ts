@@ -2,6 +2,8 @@ export type Locale = "es" | "en";
 
 export interface Translations {
   headerTitle: string;
+  checking: string;
+  enableJavaScript: string;
   incidentDate: string;
   incidentHours: string;
   closureWithHours: string;
@@ -36,6 +38,8 @@ export interface Translations {
 
 const translations: Record<Locale, Translations> = {
   es: {
+    checking: "Comprobando estado…",
+    enableJavaScript: "Activa JavaScript para comprobar el acceso actual al parque.",
     headerTitle: "¿Está abierto el Retiro?",
     incidentDate: "Fecha de la incidencia",
     incidentHours: "Horario de la incidencia",
@@ -81,6 +85,8 @@ const translations: Record<Locale, Translations> = {
     },
   },
   en: {
+    checking: "Checking status…",
+    enableJavaScript: "Enable JavaScript to check current access to the park.",
     headerTitle: "Is Retiro Open?",
     incidentDate: "Incident date",
     incidentHours: "Incident hours",
