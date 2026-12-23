@@ -20,7 +20,7 @@ export function useRetiroStatus(
       setResult(null);
       return;
     }
-    let timer: number;
+    let timer: number | undefined;
     let startedAt = 0;
     let pending: AbortController | undefined;
     let reading: RetiroStatus | null = null;
@@ -42,8 +42,8 @@ export function useRetiroStatus(
       }
       // After a missed refresh window the old answer is only useful as
       // history if verification fails. Keep it off screen while checking.
-      const missedRefresh = elapsed >= STATUS_MAX_AGE_MS + REQUEST_TIMEOUT_MS;
-      if (!unavailable && (resuming || missedRefresh)) setResult(null);
+      const missedRefresh = timer !== undefined && elapsed >= STATUS_MAX_AGE_MS + REQUEST_TIMEOUT_MS;
+      if (missedRefresh || (resuming && !unavailable)) setResult(null);
       startedAt = time;
       // Measure the minute from dispatch, so a slow request or timeout
       // doesn't postpone the next check.
@@ -65,6 +65,7 @@ export function useRetiroStatus(
 
     function offline() {
       window.clearTimeout(timer);
+      timer = undefined;
       pending?.abort();
       pending = undefined;
       publish(true);

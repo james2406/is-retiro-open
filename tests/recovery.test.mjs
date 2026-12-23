@@ -23,6 +23,15 @@ for (const [path, unavailable, previous, shut, opened, checking] of [
     const history = page.locator("main aside");
     assert.ok((await history.innerText()).includes(previous + " · " + opened));
     assert.equal(await history.locator("time").innerText(), "04/07/2026, 05:59");
+
+    // Sleep through several polls during the outage. Recheck on wake and
+    // retain the same history if Madrid is still unavailable.
+    const retry = page.waitForResponse(parkURL);
+    await page.clock.fastForward(300_000);
+    await retry;
+    await status.getByRole("heading", { name: unavailable }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.headlines.slice(-3)), [unavailable, checking, unavailable]);
+    assert.equal(await history.locator("time").innerText(), "04/07/2026, 05:59");
   });
 
   test(path + " polls every minute through slow checks and repeated failures in the final hour", async t => {
