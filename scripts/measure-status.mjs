@@ -1,4 +1,4 @@
-// Run manually against a deployment. Leave the cache and the browser clock alone.
+// Observe each locale in a fresh browser context with the real clock.
 import { launchChromium } from "./chromium.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -25,7 +25,7 @@ async function visit(path) {
     new MutationObserver(() => {
       const h1 = document.querySelector("[role=status] h1");
       if (!h1 || !h1.textContent) return;
-      if (window.headings.at(-1) !== h1.textContent) window.headings.push(h1.textContent);
+      if (window.headings.at(-1) !== h1.innerText) window.headings.push(h1.innerText);
       if (!window.first) requestAnimationFrame(() => {
         if (!window.first && h1.getBoundingClientRect().height) {
           window.first = [Math.round(performance.now()), h1.innerText];
@@ -35,18 +35,22 @@ async function visit(path) {
   });
 
   const start = Date.now();
+  const parkRequestsMs = [];
+  const weatherRequestsMs = [];
   page.on("request", req => {
     const { hostname, pathname } = new URL(req.url());
-    if (hostname.endsWith("madrid.es") || pathname === "/status.json") errors.push(hostname + pathname);
-    if (pathname === "/api/status") log(path, { statusRequestMs: Date.now() - start });
+    if (hostname === "sigma.madrid.es") parkRequestsMs.push(Date.now() - start);
+    if (pathname === "/api/aemet-warnings") weatherRequestsMs.push(Date.now() - start);
+    if (pathname === "/status.json" || pathname === "/api/status") errors.push("Retired URL: " + pathname);
   });
   const response = await page.goto(origin + path, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.first, undefined, { timeout: 10000 });
-  await page.waitForTimeout(500);
+  await page.locator("[role=status] h1 .requires-js").waitFor({ state: "hidden", timeout: 12000 })
+    .catch(() => errors.push("Still checking after 12 seconds"));
   const headers = response.headers();
   const status = page.getByRole("status");
   log(path, {
-    http: response.status(), cache: headers["x-vercel-cache"], cc: headers["cache-control"],
+    http: response.status(), parkRequestsMs, weatherRequestsMs, cc: headers["cache-control"],
     region: headers["x-vercel-id"]?.split("::")[0], errors,
     raw: (await response.text()).match(/<h1[^>]*>(.*?)<\/h1>/)?.[1],
     aria: await status.ariaSnapshot(),
@@ -58,12 +62,12 @@ async function visit(path) {
     })),
   });
   if (poll) {
-    const next = await page.waitForResponse(origin + "/api/status", { timeout: 75000 });
-    const data = await next.json();
-    await page.waitForTimeout(500);
+    // Observe a full interval and the response deadline, even overnight when
+    // neither service should receive a request.
+    await delay(72_000);
     log(path, {
-      poll: next.status(), cache: next.headers()["x-vercel-cache"], updated: data.updated_at,
-      aria: await status.ariaSnapshot(), errors,
+      parkRequestsMs, weatherRequestsMs, errors,
+      aria: await status.ariaSnapshot(),
       checked: await status.locator("time").evaluateAll(times => times[0]?.dateTime),
     });
   }
@@ -71,15 +75,7 @@ async function visit(path) {
 }
 
 try {
-  if (poll) {
-    // Stagger the tabs to see whether the second poll reuses the first reading.
-    await Promise.all([visit("/"), delay(3000).then(() => visit("/en"))]);
-  } else {
-    for (let i = 0; i < 3; i++) {
-      await visit("/");
-      await visit("/en");
-    }
-  }
+  await Promise.all([visit("/"), visit("/en")]);
 } finally {
   await browser.close();
 }

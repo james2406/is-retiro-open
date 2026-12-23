@@ -7,11 +7,6 @@
       "source": "/en/",
       "destination": "/en",
       "permanent": true
-    },
-    {
-      "source": "/status.json",
-      "destination": "/api/status",
-      "permanent": true
     }
   ],
   "headers": [
@@ -47,6 +42,10 @@
     {
       "source": "/en",
       "destination": "/api/en"
+    },
+    {
+      "source": "/status.json",
+      "destination": "/api/status"
     }
   ]
 }

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
 import { loadImage } from "canvas";
-import { preview } from "vite";
+import { createServer as createDevServer, preview } from "vite";
 import { launchChromium } from "../scripts/chromium.mjs";
 import { readFile } from "node:fs/promises";
 
@@ -104,28 +104,30 @@ async function checkSearchMetadata(page, lang) {
   assert.equal(manifest.name, es ? "¿Retiro Abierto?" : "Is Retiro Open?");
 }
 
-test("the legacy URL redirects to the current reading and propagates outages", async t => {
-  const origin = await startPreview(t);
-  const legacy = origin + "/status.json";
-  const redirect = await request(legacy, { redirect: "manual" });
-  assert.equal(redirect.status, 308);
-  assert.equal(redirect.headers.get("location"), "/api/status");
-
-  t.mock.timers.enable({ apis: ["Date"], now: daytime });
-  let code = 3;
-  t.mock.method(globalThis, "fetch", async () => Response.json({
-    features: [{ attributes: { ZONA_VERDE: "El Retiro", ALERTA_DESCRIPCION: code } }],
-  }));
-  const current = await request(legacy);
-  assert.equal(current.url, origin + "/api/status");
-  const reading = await current.json();
-  assert.equal(reading.code, 3);
-  assert.deepEqual(reading, await (await request(origin + "/api/status")).json());
-
-  code = null;
-  const unavailable = await request(legacy);
-  assert.equal(unavailable.status, 502);
-  assert.equal(unavailable.headers.get("cache-control"), "no-store");
+test("retired park URLs return uncached 410s without fetching a reading", async t => {
+  const dev = await createDevServer({
+    server: { host: "127.0.0.1", port: 0 },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => dev.close());
+  await dev.listen();
+  const origins = {
+    development: "http://127.0.0.1:" + dev.httpServer.address().port,
+    preview: await startPreview(t),
+  };
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  for (const [mode, origin] of Object.entries(origins)) {
+    for (const path of ["/status.json", "/api/status"]) {
+      await t.test(mode + " " + path, async () => {
+        const response = await request(origin + path, { redirect: "manual" });
+        assert.equal(response.status, 410);
+        assert.equal(response.headers.get("location"), null);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.equal(await response.text(), "");
+        assert.equal(upstream.mock.callCount(), 0);
+      });
+    }
+  }
 });
 
 const madridFeed = "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query";
