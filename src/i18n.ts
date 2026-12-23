@@ -18,6 +18,7 @@ export interface Translations {
   warningSoonDescription: string;
   closingLaterTodayDescription: string;
   adjustedStatusNote: string;
+  scheduledClosure: string;
   parkHoursClosedForNight: string;
   parkHoursClosingSoon: string;
   parkHoursRegular: string;
@@ -56,7 +57,8 @@ const translations: Record<Locale, Translations> = {
     closingLaterTodayDescription: "Posible cierre más tarde hoy.",
     adjustedStatusNote:
       "El parte oficial del parque puede retrasarse durante alertas activas de AEMET.",
-    parkHoursClosedForNight: "Horario nocturno. Abre a las 06:00.",
+    scheduledClosure: "Cerrado por horario",
+    parkHoursClosedForNight: "Las alertas pueden limitar el acceso incluso durante el horario habitual.",
     parkHoursClosingSoon: "Cierra a las {time}",
     parkHoursRegular: "Horario habitual: {open} – {close}",
     dataProvidedBy: "Datos facilitados por el",
@@ -103,7 +105,8 @@ const translations: Record<Locale, Translations> = {
     closingLaterTodayDescription: "May close later today.",
     adjustedStatusNote:
       "Official park status may lag while an AEMET warning is active.",
-    parkHoursClosedForNight: "Night hours. Opens at 06:00.",
+    scheduledClosure: "Closed outside regular hours",
+    parkHoursClosedForNight: "Alerts may restrict access even during regular hours.",
     parkHoursClosingSoon: "Closes at {time}",
     parkHoursRegular: "Regular hours: {open} – {close}",
     dataProvidedBy: "Data provided by",

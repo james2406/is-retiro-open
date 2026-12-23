@@ -26,18 +26,3 @@ for (const [locale, headline, hours, link] of [
     assert.doesNotMatch(html, /<time|ABIERTO|CERRADO|OPEN|CLOSED/);
   });
 }
-
-test("history reflects the hours at the last successful check even after opening", () => {
-  const html = renderToStaticMarkup(createElement(StatusCard, {
-    data: null,
-    previous: {
-      code: 1, status: "open", updated_at: "2026-07-04T03:59:00Z",
-      incidents: null, observations: null, source_updated_at: null, message: "",
-    },
-    parkHours: resolveParkHours(new Date("2026-07-04T04:02:00Z")),
-    weatherWarnings,
-    t: getTranslations("en"),
-  }));
-  assert.match(html, /Previous status · CLOSED/);
-  assert.match(html, /05:59/);
-});

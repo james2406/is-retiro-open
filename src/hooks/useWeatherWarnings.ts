@@ -1,3 +1,4 @@
+import type { ParkSchedule } from "./useParkSchedule";
 import { useQuery } from "@tanstack/react-query";
 import type { WeatherWarningSignal } from "../types";
 
@@ -61,8 +62,8 @@ function getClientMockWarningSignal(scenario: MockWarningScenario): WeatherWarni
 /**
  * Fetches weather warnings from the AEMET proxy endpoint.
  */
-async function fetchWeatherWarnings(querySuffix = ""): Promise<WeatherWarningSignal> {
-  const response = await fetch(`/api/aemet-warnings${querySuffix}`);
+async function fetchWeatherWarnings(signal: AbortSignal): Promise<WeatherWarningSignal> {
+  const response = await fetch("/api/aemet-warnings", { signal });
   
   if (!response.ok) {
     throw new Error(`Failed to fetch weather warnings: ${response.status}`);
@@ -77,13 +78,14 @@ async function fetchWeatherWarnings(querySuffix = ""): Promise<WeatherWarningSig
  * 
  * @returns Predictive warning signal with active/soon/later flags.
  */
-export function useWeatherWarnings(): WeatherWarningSignal {
+export function useWeatherWarnings({ enabled, canCheck, period }: ParkSchedule): WeatherWarningSignal {
   const isBrowser = typeof window !== "undefined";
 
   const { data } = useQuery({
-    queryKey: ["weatherWarnings"],
-    queryFn: async () => {
-      let querySuffix = "";
+    queryKey: ["weatherWarnings", period],
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!canCheck()) return EMPTY_WARNING_SIGNAL;
 
       if (isBrowser && (import.meta.env.DEV || import.meta.env.VITE_VERCEL_ENV === "preview")) {
         // In mock mode, synthesize warnings client-side so behavior is testable
@@ -116,7 +118,7 @@ export function useWeatherWarnings(): WeatherWarningSignal {
         }
       }
 
-      return fetchWeatherWarnings(querySuffix);
+      return fetchWeatherWarnings(signal);
     },
     // Cache for 5 minutes client-side (matches server cache)
     staleTime: 5 * 60 * 1000,
@@ -127,7 +129,7 @@ export function useWeatherWarnings(): WeatherWarningSignal {
     // Warning signal is supplementary; no need for repeated retries.
     retry: false,
     // Only run in browser
-    enabled: isBrowser,
+    enabled: isBrowser && enabled,
   });
 
   return data ?? EMPTY_WARNING_SIGNAL;

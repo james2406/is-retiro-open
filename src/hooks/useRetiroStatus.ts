@@ -1,46 +1,21 @@
+import type { ParkSchedule } from "./useParkSchedule";
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchRetiroStatus, STATUS_MAX_AGE_MS, type ParkSimulation } from "../utils/madridApi";
 
 const queryKey = ["retiroStatus"];
 
-export interface PageTiming {
-  requestReceivedAt: number;
-  renderedAt: number;
-  /** Browser time when the inline page data was parsed, before hydration. */
-  parsedAt?: number;
-}
-
-// Server timestamps at the browser's monotonic time origin.
-function elapsedClock(earliest: number, latest: number) {
-  // Some devices pause the monotonic timer during sleep. A wall clock jump
-  // invalidates our upper bound but must never change park hours directly.
-  const wallOrigin = Date.now() - performance.now();
-  return {
-    earliest: () => earliest + performance.now(),
-    latest: () => {
-      const elapsed = performance.now();
-      return Date.now() - elapsed > wallOrigin + 1000 ? Infinity : latest + elapsed;
-    },
-  };
-}
-
-function serverTimeBounds(timing?: PageTiming) {
-  if (!timing || typeof window === "undefined") return { earliest: Date.now, latest: Date.now };
-  const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
-  const sent = navigation?.requestStart ?? 0;
-  const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
-  // The server received the request after it was sent and rendered the page
-  // before it arrived. Use these bounds until the next verified reading.
-  return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
-}
-
-export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming) {
-  const [serverNow] = useState(() => serverTimeBounds(timing));
+export function useRetiroStatus(
+  { enabled, canCheck, now, period }: ParkSchedule,
+  simulation?: ParkSimulation,
+) {
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchRetiroStatus({ now: serverNow.earliest, signal, simulation }),
+    // Changing the Madrid date also discards history if we slept through closing.
+    queryKey: [...queryKey, period],
+    gcTime: 0,
+    enabled,
+    queryFn: ({ signal }) => canCheck() ? fetchRetiroStatus({ now, signal, simulation }) : null,
     retry: false,
     staleTime: STATUS_MAX_AGE_MS,
     refetchInterval: STATUS_MAX_AGE_MS,
@@ -52,6 +27,10 @@ export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming
   // if the disconnection lasted less than a minute. Hydrate from SSR first.
   const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {
+    if (!period) {
+      setDisconnected(false);
+      return;
+    }
     const offline = () => {
       setDisconnected(true);
       // Discard any outstanding check, including an initial load with no data.
@@ -59,7 +38,7 @@ export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming
       void client.cancelQueries({ queryKey });
     };
     const online = async () => {
-      await refetch({ cancelRefetch: false });
+      if (canCheck()) await refetch({ cancelRefetch: false });
       setDisconnected(!navigator.onLine);
     };
     if (!navigator.onLine) offline();
@@ -69,15 +48,16 @@ export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-  }, [client, refetch]);
+  }, [canCheck, client, period, refetch]);
 
   // A CDN hit may already be nearly a minute old when the poll succeeds.
   // Check its original timestamp on tab switches and window focus.
   useEffect(() => {
+    if (!enabled) return;
     const onFocus = () => {
-      if (document.hidden || !navigator.onLine) return;
+      if (!canCheck()) return;
       const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
-      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
+      if (isError || !data || overdue || now() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
         void refetch({ cancelRefetch: false });
       }
     };
@@ -87,12 +67,12 @@ export function useRetiroStatus(simulation?: ParkSimulation, timing?: PageTiming
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [data, dataUpdatedAt, isError, refetch, serverNow]);
+  }, [canCheck, data, dataUpdatedAt, enabled, isError, now, refetch]);
 
+  if (!period) return { checking: false, data: null, previous: null };
   const unavailable = disconnected || isError;
   return {
     checking: !unavailable && !data,
-    now: serverNow.earliest,
     data: unavailable ? null : data ?? null,
     previous: unavailable ? data ?? null : null,
   };

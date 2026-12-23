@@ -22,14 +22,13 @@ export async function servePage(
   template: string,
   localOrigin?: string,
 ) {
-  const requestReceivedAt = Date.now();
   const preview = !localOrigin && process.env.VERCEL_ENV === "preview";
   const siteOrigin = preview ? `https://${process.env.VERCEL_URL}` : SITE_URL;
   const url = localOrigin || preview ? new URL(req.url ?? "/", SITE_URL) : undefined;
   const simulation = url && parkSimulation(url.searchParams);
   const time = url?.searchParams.get("time");
   const fixedHours = time === "day" || time === "night";
-  const timing = { requestReceivedAt, renderedAt: Date.now() };
+  const timing = { renderedAt: Date.now() };
   const now = new Date(timing.renderedAt);
   if (fixedHours) now.setUTCHours(time === "day" ? 12 : 1);
   const initialHours = resolveParkHours(now);
@@ -39,7 +38,7 @@ export async function servePage(
   const html = pageMetadata(template, locale, initialHours, siteOrigin)
     .replaceAll("__THEME__", theme.bgColor)
     .replace("<!--app-data-->", () => `<script>window.__INITIAL_PAGE__=${serializeForScript(props)};
-      window.__INITIAL_PAGE__.timing.parsedAt=performance.now()</script>`)
+      window.__INITIAL_PAGE__.timing.loadedAt=Date.now()</script>`)
     .replace("<!--app-html-->", () => markup);
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
