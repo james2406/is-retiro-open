@@ -1,47 +1,12 @@
-import { checkTime } from "./utils/checkTime";
 import { getTranslations, type Locale } from "./i18n";
-import { socialImage, type SocialVariant } from "./socialImage";
-import { resolvePrimaryStatus } from "./utils/primaryStatus";
-import type { RetiroStatus } from "./types";
+import { socialImage } from "./socialImage";
 import type { ParkHoursInfo } from "./utils/parkHours";
 
 export const SITE_URL = "https://www.estaabiertoelretiro.com";
 
-// Static meta descriptions aimed at search snippets. These promise that the page
-// answers the "horario / a qué hora cierra" intent (a top search query) without
-// stating the actual times — so visitors click through to see the live status and
-// caveats rather than trusting a static snippet that could be out of date.
 const META_DESCRIPTIONS: Record<Locale, string> = {
-  es: "¿Está abierto el Retiro? Mira en tiempo real si el Parque del Retiro de Madrid está abierto, su horario y a qué hora cierra hoy, con datos oficiales.",
-  en: "Is Retiro Park open right now? Check the live status, today's opening hours and what time Retiro Park in Madrid closes, with official city data.",
-};
-
-// Open Graph descriptions
-const ALERT_CLOSURE = {
-  es: "El Retiro está cerrado por alerta meteorológica.",
-  en: "Retiro Park is closed due to a weather warning.",
-};
-
-const OG_DESCRIPTIONS: Record<Exclude<SocialVariant, "unavailable">, Record<Locale, string>> = {
-  night: {
-    es: "El Retiro está cerrado por horario nocturno.",
-    en: "Retiro Park is closed for the night.",
-  },
-  1: { es: "El Retiro está abierto.", en: "Retiro Park is open." },
-  2: {
-    es: "El Retiro está abierto con incidencias.",
-    en: "Retiro Park is open with incidents.",
-  },
-  3: {
-    es: "El Retiro está abierto con precaución.",
-    en: "Retiro Park is open with caution.",
-  },
-  4: {
-    es: "El Retiro tiene acceso restringido.",
-    en: "Retiro Park has restricted access.",
-  },
-  5: ALERT_CLOSURE,
-  6: ALERT_CLOSURE,
+  es: "Consulta el horario habitual y las alertas del Parque del Retiro de Madrid para planificar tu visita. Comprueba a qué hora cierra hoy.",
+  en: "Check regular hours and park alerts for Retiro Park in Madrid. Plan your visit with today's opening hours and information from Madrid City Council.",
 };
 
 const APP_TITLES: Record<Locale, string> = {
@@ -67,7 +32,6 @@ export function serializeForScript(data: unknown): string {
 
 export function pageMetadata(
   template: string,
-  data: RetiroStatus | null,
   locale: Locale,
   parkHours: ParkHoursInfo,
   imageOrigin: string,
@@ -75,13 +39,10 @@ export function pageMetadata(
   const schemaCloses = parkHours.closeTime === "00:00" ? "23:59" : parkHours.closeTime;
   const canonicalUrl = locale === "es" ? SITE_URL : `${SITE_URL}/${locale}`;
   const t = getTranslations(locale);
-  const { variant } = resolvePrimaryStatus(data?.code, parkHours.state);
-  const ogImage = `${imageOrigin}/og/${locale}-${variant}.png`;
-  const image = socialImage(variant, t);
-  const alt = [t.headerTitle, image.headline, image.subtitle].filter(Boolean).join(" ");
-  const description = data && variant !== "unavailable"
-    ? `${OG_DESCRIPTIONS[variant][locale]} ${t.lastChecked} · ${checkTime.format(new Date(data.updated_at))}`
-    : `${t.unavailable.big}. ${t.unavailable.description}`;
+  const ogImage = `${imageOrigin}/og/${locale}.png`;
+  const image = socialImage(locale);
+  const alt = `${image.title} ${image.subtitle}`;
+  const description = META_DESCRIPTIONS[locale];
   const ogLocaleAlternate =
     locale === "es" ? OG_LOCALES.en : OG_LOCALES.es;
 
@@ -92,7 +53,6 @@ export function pageMetadata(
     description: META_DESCRIPTIONS[locale],
     url: canonicalUrl,
     inLanguage: locale === "es" ? "es-ES" : "en-GB",
-    dateModified: data?.updated_at,
     isPartOf: {
       "@type": "WebSite",
       name: t.headerTitle,

@@ -6,7 +6,7 @@ import { launchChromium } from "../scripts/chromium.mjs";
 import es from "../api/es.mjs";
 import en from "../api/en.mjs";
 
-const parkURL = /sigma\.madrid\.es|api\/status/;
+const parkURL = /^https:\/\/sigma\.madrid\.es\//;
 let browser;
 before(async () => { browser = await launchChromium(); });
 after(async () => browser?.close());
@@ -51,7 +51,11 @@ async function visit(t, { path, start }, { javaScriptEnabled = true, onPark, wai
   }
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
-    if (url.hostname === "sigma.madrid.es" || ["/api/status", "/status.json"].includes(url.pathname)) {
+    if (["/api/status", "/status.json"].includes(url.pathname)) {
+      errors.push("Legacy park request: " + url.pathname);
+      return route.abort();
+    }
+    if (url.hostname === "sigma.madrid.es") {
       requests.park++;
       if (onPark) return onPark(route, requests.park);
       return route.fulfill({ status: 503, headers: { "Access-Control-Allow-Origin": "*" } });
@@ -69,7 +73,8 @@ async function visit(t, { path, start }, { javaScriptEnabled = true, onPark, wai
   await page.goto(origin + path);
   await first;
   if (javaScriptEnabled) await page.locator("iframe").waitFor({ state: "attached" });
-  return { page, requests, rendererRequests: renderer.mock.callCount() };
+  assert.equal(renderer.mock.callCount(), 0, "renderer requests");
+  return { page, requests };
 }
 
 async function assertClosed(page, { night, hours }) {
@@ -91,14 +96,12 @@ async function setHidden(page, hidden) {
 
 for (const season of [winter, summer]) {
   test(season.path + " serves scheduled closure at closing without JavaScript or upstream access", async t => {
-    const { page, rendererRequests } = await visit(t, season, { javaScriptEnabled: false });
-    assert.equal(rendererRequests, 0);
+    const { page } = await visit(t, season, { javaScriptEnabled: false });
     await assertClosed(page, season);
   });
 
   test(season.path + " keeps the scheduled answer through hydration, focus and reconnection", async t => {
-    const { page, requests, rendererRequests } = await visit(t, season);
-    assert.equal(rendererRequests, 0);
+    const { page, requests } = await visit(t, season);
     await page.clock.runFor(121_000);
     await page.context().setOffline(true);
     await page.context().setOffline(false);
@@ -116,15 +119,15 @@ for (const season of [winter, summer]) {
     test(season.path + " starts one park and weather check " + (hidden ? "on return after opening" : "at 06:00"), async t => {
       let hold;
       const firstCheck = new Promise(resolve => { hold = resolve; });
-      const { page, requests, rendererRequests } = await visit(t, { ...season, start: season.dawn }, {
+      const { page, requests } = await visit(t, { ...season, start: season.dawn }, {
         onPark: route => hold(route),
       });
-      assert.equal(rendererRequests, 0);
       if (hidden) await setHidden(page, true);
       await page.clock.runFor(999);
       await assertClosed(page, season);
       assert.deepEqual(requests, { park: 0, weather: 0 });
 
+      const park = page.waitForRequest(parkURL);
       const weather = page.waitForRequest("**/api/aemet-warnings");
       await page.clock.runFor(1);
       if (hidden) {
@@ -132,7 +135,9 @@ for (const season of [winter, summer]) {
         assert.deepEqual(requests, { park: 0, weather: 0 });
         await setHidden(page, false);
       }
-      const [route] = await Promise.all([firstCheck, weather]);
+      const [route] = await Promise.all([firstCheck, weather, park]);
+      const checking = season === winter ? "Comprobando estado…" : "Checking status…";
+      await page.getByRole("status").getByRole("heading", { name: checking, exact: true }).waitFor();
       const finished = page.waitForEvent("requestfinished", req => req === route.request());
       await answer(route, 6, Date.parse(season.dawn) + (hidden ? 62_000 : 1000));
       await finished;
@@ -182,14 +187,6 @@ function answer(route, code, checkedAt) {
   const data = {
     features: [{ attributes: { ZONA_VERDE: "El Retiro", ALERTA_DESCRIPCION: code, ...details } }],
   };
-  if (route.request().url().endsWith("/api/status")) {
-    return route.fulfill({ json: {
-      code, status: code === 6 ? "closed" : "open", message: "",
-      updated_at: new Date(checkedAt).toISOString(),
-      incidents: details.HORARIO_INCIDENCIA ?? null, observations: details.OBSERVACIONES ?? null,
-      source_updated_at: details.FECHA_INCIDENCIA ?? null, reopening_guidance: details.PREVISION_APERTURA,
-    } });
-  }
   return route.fulfill({
     json: data,
     headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", Date: new Date(checkedAt).toUTCString() },

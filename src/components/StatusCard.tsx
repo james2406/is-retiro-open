@@ -16,6 +16,7 @@ import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 const pillClasses = "flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4";
 
 interface StatusCardProps {
+  checking?: boolean;
   data: RetiroStatus | null;
   previous: RetiroStatus | null;
   weatherWarnings: WeatherWarningSignal;
@@ -38,6 +39,7 @@ function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
 }
 
 export function StatusCard({
+  checking,
   data,
   previous,
   weatherWarnings,
@@ -52,7 +54,7 @@ export function StatusCard({
   if (variant === "night") {
     description = t.parkHoursClosedForNight;
   } else if (!data) {
-    description = t.unavailable.description;
+    description = checking ? "" : t.unavailable.description;
   } else {
     description = t.status[data.code].description;
     if (data.incidents && data.code >= 5) {
@@ -104,12 +106,17 @@ export function StatusCard({
               minWidth: "min(90vw, 800px)",
             }}
           >
-            {statusHeadline(variant, t)}
+            {checking ? (
+              <>
+                <span className="requires-js">{t.checking}</span>
+                <noscript>{t.enableJavaScript}</noscript>
+              </>
+            ) : statusHeadline(variant, t)}
           </h1>
 
           {/* Description Section */}
           <div className="mt-6 flex flex-col items-center gap-2">
-            <p className="text-xl sm:text-2xl font-medium">{description}</p>
+            {description && <p className="text-xl sm:text-2xl font-medium">{description}</p>}
 
             <p className={`flex items-center gap-1.5 text-base sm:text-lg font-medium${data ? " opacity-90" : ""}`}>
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />

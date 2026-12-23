@@ -1,17 +1,9 @@
-import type { Translations } from "./i18n";
-import { ERROR_THEME, NIGHT_THEME, STATUS_THEMES } from "./types";
-import { statusHeadline, type StatusVariant } from "./utils/primaryStatus";
+import { getTranslations, type Locale } from "./i18n";
 
-export type SocialVariant = StatusVariant;
-
-// Keep the text drawn on each card and its accessible alternative in sync.
-export function socialImage(variant: SocialVariant, t: Translations) {
-  const headline = statusHeadline(variant, t);
-  if (variant === "unavailable") {
-    return { theme: ERROR_THEME, headline };
-  }
-  if (variant === "night") {
-    return { theme: NIGHT_THEME, headline, subtitle: t.parkHoursClosedForNight };
-  }
-  return { theme: STATUS_THEMES[variant], headline };
+// Keep each card and its accessible alternative in sync.
+export function socialImage(locale: Locale) {
+  return {
+    title: getTranslations(locale).headerTitle,
+    subtitle: locale === "es" ? "Horario habitual y alertas del parque" : "Regular hours and park alerts",
+  };
 }

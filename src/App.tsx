@@ -6,25 +6,24 @@ import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
 import { SuruAd } from "./components/SuruAd";
 import { getTranslations } from "./i18n";
-import type { RetiroStatus } from "./types";
+import type { ParkSimulation } from "./utils/madridApi";
 import type { Locale } from "./i18n";
 import { resolvePrimaryStatus } from "./utils/primaryStatus";
 import { useParkSchedule, type PageTiming } from "./hooks/useParkSchedule";
 import type { ParkHoursInfo } from "./utils/parkHours";
 
 export interface AppProps {
-  initialData: RetiroStatus | null;
+  simulation?: ParkSimulation;
   locale: Locale;
   initialHours: ParkHoursInfo;
   fixedHours?: boolean;
   timing?: PageTiming;
 }
 
-function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps) {
+function App({ simulation, locale, initialHours, fixedHours, timing }: AppProps) {
   const schedule = useParkSchedule(initialHours, timing, fixedHours);
   const { parkHours } = schedule;
-  const reading = parkHours.period === initialHours.period ? initialData : null;
-  const { data, previous } = useRetiroStatus(reading, schedule, timing);
+  const { data, previous, checking } = useRetiroStatus(schedule, simulation);
   const weatherWarnings = useWeatherWarnings(schedule);
   const t = getTranslations(locale);
   const { theme } = resolvePrimaryStatus(data?.code, parkHours.state);
@@ -61,6 +60,7 @@ function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps
 
         {/* Main Status Card */}
         <StatusCard
+          checking={checking}
           data={data}
           previous={previous}
           weatherWarnings={weatherWarnings}

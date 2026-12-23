@@ -2,10 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 
 export interface PageTiming {
-  requestReceivedAt: number;
   renderedAt: number;
-  /** Browser time when the inline page data was parsed, before hydration. */
-  parsedAt?: number;
   /** Device wall time at page load, before external scripts run. */
   loadedAt?: number;
 }
