@@ -1,23 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RetiroStatus, StatusCode } from "../src/types.js";
 import { getStatusType } from "../src/utils/statusType.js";
-
-function normalizeMadridAlertCode(code: unknown): StatusCode {
-  if (code === 7) return 6;
-  if (typeof code === "number" && Number.isInteger(code) && code >= 1 && code <= 6) {
-    return code as StatusCode;
-  }
-  throw new Error("Invalid Madrid alert code");
-}
-
-function incidentText(value: unknown): string | null {
-  if (value == null || value === "") return null;
-  if (typeof value !== "string") throw new Error("Invalid incident details");
-  return value;
-}
-
-const RETIRO_API_URL =
-  "https://sigma.madrid.es/hosted/rest/services/MEDIO_AMBIENTE/ALERTAS_PARQUES/MapServer/0/query";
+import { MADRID_FEED_URL, normalizeMadridAlertCode, parseMadridAlert } from "../src/utils/madridFeed.js";
 
 function getMockData(mockCode: StatusCode): RetiroStatus {
   const messages: Record<number, string> = {
@@ -89,7 +73,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   try {
-    const result = await fetchMadridStatus();
+    const result = await fetchMadridStatus(res);
     res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
     res.setHeader("Vercel-CDN-Cache-Control", "public, max-age=60, must-revalidate");
     return res.end(JSON.stringify(result));
@@ -99,43 +83,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 }
 
-async function fetchMadridStatus(): Promise<RetiroStatus> {
-  const params = new URLSearchParams({
-    where: "1=1",
-    outFields: "ZONA_VERDE,ALERTA_DESCRIPCION,FECHA_INCIDENCIA,HORARIO_INCIDENCIA,OBSERVACIONES,PREVISION_APERTURA",
-    f: "json",
-  });
-
+async function fetchMadridStatus(res: ServerResponse): Promise<RetiroStatus> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
-
-  let data: { features?: Array<{ attributes?: Record<string, unknown> }> };
   try {
-    const response = await fetch(`${RETIRO_API_URL}?${params}`, { signal: controller.signal });
-    if (!response.ok) throw new Error(`Madrid responded with status ${response.status}`);
-    data = await response.json();
+    const response = await fetch(MADRID_FEED_URL, { signal: controller.signal });
+    // Madrid may deny the hosting provider while still serving visitors.
+    if (response.status === 403) res.setHeader("X-Madrid-Status", "403");
+    return await parseMadridAlert(response);
   } finally {
     clearTimeout(timeout);
   }
-
-  if (!Array.isArray(data?.features)) throw new Error("Invalid Madrid response");
-  const record = data.features.find(feature => {
-    const name = feature?.attributes?.ZONA_VERDE;
-    return typeof name === "string" &&
-      /^(?:jardines del buen |parque del |el |buen )?retiro$/i.test(name.trim());
-  })?.attributes;
-  if (!record) throw new Error("Retiro park data not found");
-
-  const code = normalizeMadridAlertCode(record.ALERTA_DESCRIPCION);
-  const guidance = record.PREVISION_APERTURA;
-  return {
-    status: getStatusType(code),
-    code,
-    message: "Estado actual del parque",
-    incidents: incidentText(record.HORARIO_INCIDENCIA),
-    observations: incidentText(record.OBSERVACIONES),
-    source_updated_at: incidentText(record.FECHA_INCIDENCIA),
-    reopening_guidance: guidance === 1 || guidance === 2 ? guidance : undefined,
-    updated_at: new Date().toISOString(),
-  };
 }
