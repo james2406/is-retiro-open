@@ -10,7 +10,7 @@ import {
 } from "../utils/closureAdvisory";
 import { checkTime } from "../utils/checkTime";
 import { formatIncidentHours } from "../utils/incidentHours";
-import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
+import type { ParkHoursInfo } from "../utils/parkHours";
 import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 
 const pillClasses = "flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4";
@@ -22,11 +22,6 @@ interface StatusCardProps {
   weatherWarnings: WeatherWarningSignal;
   parkHours: ParkHoursInfo;
   t: Translations;
-}
-
-function historicalStatus(previous: RetiroStatus, t: Translations) {
-  const hours = resolveParkHours(new Date(previous.updated_at));
-  return statusHeadline(resolvePrimaryStatus(previous.code, hours.state).variant, t);
 }
 
 function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
@@ -198,7 +193,7 @@ export function StatusCard({
         {/* Keep history accessible without announcing an old answer as current. */}
         {previous && (
           <aside className="mt-6 text-center">
-            <p className="font-semibold">{t.previousStatus} · {historicalStatus(previous, t)}</p>
+            <p className="font-semibold">{t.previousStatus} · {statusHeadline(previous.code, t)}</p>
             <p>
               <LastCheck reading={previous} t={t} />
             </p>

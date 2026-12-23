@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "generate-og": "tsx scripts/generate-og-images.ts",
     "test:startup": "npm run build && node --test tests/startup.test.mjs tests/schedule.test.mjs",
-    "test:recovery": "tsx --test tests/recovery.test.ts"
+    "test:recovery": "npm run build && node --test tests/recovery.test.mjs"
   },
   "keywords": [
     "retiro",

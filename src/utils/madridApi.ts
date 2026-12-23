@@ -2,7 +2,7 @@ import type { RetiroStatus } from "../types.js";
 import { MADRID_FEED_URL, parseMadridAlert } from "./madridFeed.js";
 
 export const STATUS_MAX_AGE_MS = 60_000;
-const REQUEST_TIMEOUT_MS = 10_000;
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ParkSimulation = number | "random" | "unavailable";
 
