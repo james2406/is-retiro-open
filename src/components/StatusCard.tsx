@@ -49,10 +49,10 @@ export function StatusCard({
   const observations = data?.observations?.trim();
   let advisoryState: ClosureAdvisoryState = "none";
 
-  if (!data) {
-    description = t.unavailable.description;
-  } else if (variant === "night") {
+  if (variant === "night") {
     description = t.parkHoursClosedForNight;
+  } else if (!data) {
+    description = t.unavailable.description;
   } else {
     description = t.status[data.code].description;
     if (data.incidents && data.code >= 5) {

@@ -1,16 +1,10 @@
+import type { PageTiming, ParkSchedule } from "./useParkSchedule";
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RetiroStatus } from "../types";
 import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
 
 const queryKey = ["retiroStatus"];
-
-export interface PageTiming {
-  requestReceivedAt: number;
-  renderedAt: number;
-  /** Browser time when the inline page data was parsed, before hydration. */
-  parsedAt?: number;
-}
 
 // Server timestamps at the browser's monotonic time origin.
 function elapsedClock(earliest: number, latest: number) {
@@ -36,12 +30,18 @@ function serverTimeBounds(timing?: PageTiming) {
   return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
 }
 
-export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
+export function useRetiroStatus(
+  initialData: RetiroStatus | null,
+  { enabled, canCheck, period }: ParkSchedule,
+  timing?: PageTiming,
+) {
   const [serverNow, setServerNow] = useState(() => serverTimeBounds(timing));
   const client = useQueryClient();
   const { data, dataUpdatedAt, isError, refetch } = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchRetiroStatus({
+    queryKey: [...queryKey, period],
+    gcTime: 0,
+    enabled,
+    queryFn: ({ signal }) => !canCheck() ? null : fetchRetiroStatus({
       clock: {
         ...serverNow,
         advance(earliest, latest) {
@@ -74,6 +74,7 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
   // if the disconnection lasted less than a minute. Hydrate from SSR first.
   const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {
+    if (!period) return;
     const offline = () => {
       setDisconnected(true);
       // Discard any outstanding check, including an initial load with no data.
@@ -91,11 +92,12 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-  }, [client, refetch]);
+  }, [client, period, refetch]);
 
   // A CDN hit may already be nearly a minute old when the poll succeeds.
   // Check its original timestamp on tab switches and window focus.
   useEffect(() => {
+    if (!enabled) return;
     const onFocus = () => {
       if (document.hidden || !navigator.onLine) return;
       const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
@@ -109,11 +111,11 @@ export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageT
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [data, dataUpdatedAt, isError, refetch, serverNow]);
+  }, [data, dataUpdatedAt, enabled, isError, refetch, serverNow]);
 
+  if (!period) return { data: null, previous: null };
   const unavailable = disconnected || isError;
   return {
-    now: serverNow.earliest,
     data: unavailable ? null : data ?? null,
     previous: unavailable ? data ?? null : null,
   };

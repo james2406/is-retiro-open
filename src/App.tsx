@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { Trees } from "lucide-react";
-import { useRetiroStatus, type PageTiming } from "./hooks/useRetiroStatus";
+import { useRetiroStatus } from "./hooks/useRetiroStatus";
 import { useWeatherWarnings } from "./hooks/useWeatherWarnings";
 import { StatusCard } from "./components/StatusCard";
 import { Footer } from "./components/Footer";
@@ -9,7 +9,8 @@ import { getTranslations } from "./i18n";
 import type { RetiroStatus } from "./types";
 import type { Locale } from "./i18n";
 import { resolvePrimaryStatus } from "./utils/primaryStatus";
-import { resolveParkHours, type ParkHoursInfo } from "./utils/parkHours";
+import { useParkSchedule, type PageTiming } from "./hooks/useParkSchedule";
+import type { ParkHoursInfo } from "./utils/parkHours";
 
 export interface AppProps {
   initialData: RetiroStatus | null;
@@ -19,33 +20,12 @@ export interface AppProps {
   timing?: PageTiming;
 }
 
-function useParkHours(initial: ParkHoursInfo, serverNow: () => number, fixed?: boolean) {
-  const [hours, setHours] = useState(initial);
-  useEffect(() => {
-    if (fixed) return;
-    // Hydrate with the server's schedule, then catch a boundary crossed in
-    // transit. Align future checks to the minute, including after a tab sleeps.
-    let timer: number;
-    function update() {
-      window.clearTimeout(timer);
-      const now = new Date(serverNow());
-      setHours(resolveParkHours(now));
-      timer = window.setTimeout(update, 60_000 - (now.getTime() % 60_000));
-    }
-    update();
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, [fixed, serverNow]);
-  return hours;
-}
-
 function App({ initialData, locale, initialHours, fixedHours, timing }: AppProps) {
-  const { data, previous, now } = useRetiroStatus(initialData, timing);
-  const weatherWarnings = useWeatherWarnings();
-  const parkHours = useParkHours(initialHours, now, fixedHours);
+  const schedule = useParkSchedule(initialHours, timing, fixedHours);
+  const { parkHours } = schedule;
+  const reading = parkHours.period === initialHours.period ? initialData : null;
+  const { data, previous } = useRetiroStatus(reading, schedule, timing);
+  const weatherWarnings = useWeatherWarnings(schedule);
   const t = getTranslations(locale);
   const { theme } = resolvePrimaryStatus(data?.code, parkHours.state);
 
