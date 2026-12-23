@@ -23,10 +23,11 @@ export interface AppProps {
 function App({ simulation, locale, initialHours, fixedHours, timing }: AppProps) {
   const schedule = useParkSchedule(initialHours, timing, fixedHours);
   const { parkHours } = schedule;
-  const { data, previous, checking } = useRetiroStatus(schedule, simulation);
+  const status = useRetiroStatus(schedule, simulation);
   const weatherWarnings = useWeatherWarnings(schedule);
   const t = getTranslations(locale);
-  const { theme } = resolvePrimaryStatus(data?.code, parkHours.state);
+  const code = status.kind === "verified" ? status.reading.code : undefined;
+  const { theme } = resolvePrimaryStatus(code, parkHours.state);
 
   // Update theme-color meta tag for mobile browsers
   useEffect(() => {
@@ -60,9 +61,7 @@ function App({ simulation, locale, initialHours, fixedHours, timing }: AppProps)
 
         {/* Main Status Card */}
         <StatusCard
-          checking={checking}
-          data={data}
-          previous={previous}
+          status={status}
           weatherWarnings={weatherWarnings}
           parkHours={parkHours}
           t={t}

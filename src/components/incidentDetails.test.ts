@@ -16,7 +16,8 @@ function statusHtml(locale: Locale, details: Partial<RetiroStatus>) {
     ...details,
   };
   return renderToStaticMarkup(createElement(StatusCard, {
-    data, previous: null, t: getTranslations(locale), parkHours: resolveParkHours(new Date(data.updated_at)),
+    status: { kind: "verified", reading: data },
+    t: getTranslations(locale), parkHours: resolveParkHours(new Date(data.updated_at)),
     weatherWarnings: {
       hasActiveWarning: false, hasWarningWithin2Hours: false, hasWarningLaterToday: false,
       activeWarningSeverity: null, nextWarningOnset: null, nextWarningSeverity: null, fetchedAt: null,

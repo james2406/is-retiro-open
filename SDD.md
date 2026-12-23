@@ -160,7 +160,11 @@ hidden by CORS or malformed, require an explicit `no-store` directive in
 the response's `Cache-Control`. An intermediary can refresh `Date` alone.
 Allow for whole-second header precision, transit and body download when
 enforcing the 60-second limit on incoming readings. Reject any reading
-whose freshness cannot be established.
+whose freshness cannot be established. Even within that limit, a response
+older than this tab's last successful check in the same period of regular
+hours is unverifiable. Show status unavailable and preserve the newer
+reading as history. Compare check times only within that period. The first
+valid check after opening can have a timestamp just before 06:00.
 
 A denial, timeout, invalid or stale reading, or disconnection shows
 **Estado no disponible** or **Status unavailable**, regular hours and the

@@ -3,6 +3,7 @@ import type {
   RetiroStatus,
   WeatherWarningSignal,
 } from "../types";
+import type { ParkStatus } from "../hooks/useRetiroStatus";
 import type { Translations } from "../i18n";
 import {
   resolveClosureAdvisory,
@@ -16,9 +17,7 @@ import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 const pillClasses = "flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4";
 
 interface StatusCardProps {
-  checking?: boolean;
-  data: RetiroStatus | null;
-  previous: RetiroStatus | null;
+  status: ParkStatus;
   weatherWarnings: WeatherWarningSignal;
   parkHours: ParkHoursInfo;
   t: Translations;
@@ -34,22 +33,22 @@ function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
 }
 
 export function StatusCard({
-  checking,
-  data,
-  previous,
+  status,
   weatherWarnings,
   parkHours,
   t,
 }: StatusCardProps) {
+  const data = status.kind === "verified" ? status.reading : null;
+  const previous = status.kind === "unavailable" ? status.previous : null;
   const { theme, variant } = resolvePrimaryStatus(data?.code, parkHours.state);
   let description: string;
   const observations = data?.observations?.trim();
   let advisoryState: ClosureAdvisoryState = "none";
 
-  if (variant === "night") {
+  if (status.kind === "scheduled-closure") {
     description = t.parkHoursClosedForNight;
   } else if (!data) {
-    description = checking ? "" : t.unavailable.description;
+    description = status.kind === "checking" ? "" : t.unavailable.description;
   } else {
     description = t.status[data.code].description;
     if (data.incidents && data.code >= 5) {
@@ -101,7 +100,7 @@ export function StatusCard({
               minWidth: "min(90vw, 800px)",
             }}
           >
-            {checking ? (
+            {status.kind === "checking" ? (
               <>
                 <span className="requires-js">{t.checking}</span>
                 <noscript>{t.enableJavaScript}</noscript>

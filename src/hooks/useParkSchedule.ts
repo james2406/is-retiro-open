@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { onPageResume } from "./onPageResume";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 
 export interface PageTiming {
@@ -21,19 +22,22 @@ function useParkHours(initial: ParkHoursInfo, serverNow: () => number, fixed?: b
       timer = window.setTimeout(update, 60_000 - (now.getTime() % 60_000));
     }
     update();
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("focus", update);
-    window.addEventListener("pageshow", update);
-    window.addEventListener("online", update);
+    const unsubscribe = onPageResume(update);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-      window.removeEventListener("focus", update);
-      window.removeEventListener("pageshow", update);
-      window.removeEventListener("online", update);
+      unsubscribe();
     };
-  }, [fixed, serverNow]);
-  return hours;
+  }, [fixed, serverNow, hours.period]);
+
+  // A response can settle before any delayed timers or wake events.
+  const confirmPeriod = useCallback(() => {
+    if (fixed) return true;
+    const current = resolveParkHours(new Date(serverNow()));
+    if (current.period === hours.period) return true;
+    setHours(current);
+    return false;
+  }, [fixed, serverNow, hours.period]);
+  return { parkHours: hours, confirmPeriod };
 }
 
 export function useParkSchedule(initialHours: ParkHoursInfo, timing?: PageTiming, fixedHours?: boolean) {
@@ -44,15 +48,14 @@ export function useParkSchedule(initialHours: ParkHoursInfo, timing?: PageTiming
     const loadedAt = timing.loadedAt ?? Date.now();
     return () => timing.renderedAt + (Date.now() - loadedAt);
   });
-  const parkHours = useParkHours(initialHours, now, fixedHours);
+  const { parkHours, confirmPeriod } = useParkHours(initialHours, now, fixedHours);
   const { period } = parkHours;
   // A poll can run before React commits the schedule change at closing.
   const canCheck = useCallback(() => {
-    const hours = fixedHours ? initialHours : resolveParkHours(new Date(now()));
-    return period !== null && period === hours.period && !document.hidden && navigator.onLine;
-  }, [fixedHours, initialHours, now, period]);
+    return period !== null && confirmPeriod() && !document.hidden && navigator.onLine;
+  }, [confirmPeriod, period]);
   const enabled = period !== null && (typeof document === "undefined" || !document.hidden);
-  return { parkHours, period, now, enabled, canCheck };
+  return { parkHours, period, now, enabled, canCheck, confirmPeriod };
 }
 
 export type ParkSchedule = ReturnType<typeof useParkSchedule>;

@@ -179,3 +179,19 @@ test("direct checks never infer open from an unusable Madrid response", async t 
   const count = failures.length + 1; // Last request simulates transport failure.
   for (let i = 0; i < count; i++) await assert.rejects(fetchRetiroStatus({ now }));
 });
+
+for (const [reason, init] of [
+  ["missing freshness evidence", {}],
+  ["an expired reading", { headers: { Age: "120" } }],
+  ["an HTTP error", { status: 503, headers: { Age: "0" } }],
+] as const) {
+  test("rejecting " + reason + " aborts the pending download before another check", { timeout: 2000 }, async t => {
+    let download: AbortSignal | null | undefined;
+    t.mock.method(globalThis, "fetch", async (_url: string, { signal }: RequestInit) => {
+      download = signal;
+      return new Response(new ReadableStream(), init);
+    });
+    await assert.rejects(fetchRetiroStatus({ now: () => pageTime }));
+    assert.equal(download?.aborted, true);
+  });
+}

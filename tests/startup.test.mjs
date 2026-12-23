@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeHeadlines } from "./headlines.mjs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
@@ -73,6 +74,17 @@ async function holdScripts(page) {
   const script = new Promise(resolve => { release = resolve; });
   await page.route("**/assets/*.js", async route => { await script; await route.fallback(); });
   return release;
+}
+
+async function assertLiveHeading(page, expected) {
+  const status = page.getByRole("status");
+  const heading = status.getByRole("heading", { level: 1, name: expected, exact: true });
+  await heading.waitFor({ state: "visible" });
+  assert.equal(await heading.innerText(), expected);
+  assert.equal(await status.getAttribute("aria-live"), "polite");
+  assert.ok((await status.ariaSnapshot()).includes(expected));
+  assert.match(await status.innerText(), /06:00 – 22:00/);
+  assert.equal(await page.locator("main time, main aside").count(), 0);
 }
 
 async function checkSearchMetadata(page, lang) {
@@ -168,33 +180,19 @@ for (const [path, lang, checking, answer, restriction] of [
       });
     });
     await page.route("**/api/aemet-warnings*", route => route.fulfill({ status: 503 }));
-    await page.addInitScript(() => {
-      window.headlines = [];
-      new MutationObserver(() => {
-        const headline = document.querySelector('[aria-live] h1')?.innerText;
-        if (headline && window.headlines.at(-1) !== headline) window.headlines.push(headline);
-      }).observe(document, { subtree: true, childList: true, characterData: true });
-    });
+    await page.addInitScript(observeHeadlines);
     const response = await page.goto(origin + path + "?code=6&time=night&mock=unavailable", { waitUntil: "commit" });
     assert.match(response.headers()["cache-control"], /no-store/);
     const status = page.getByRole("status");
     const headline = status.getByRole("heading", { level: 1 });
-    async function checkPending() {
-      await headline.waitFor({ state: "visible" });
-      assert.equal(await headline.innerText(), checking);
-      assert.equal(await status.getAttribute("aria-live"), "polite");
-      assert.ok((await status.ariaSnapshot()).includes(checking));
-      assert.match(await status.innerText(), /06:00 – 22:00/);
-      assert.equal(await status.locator("time").count(), 0);
-    }
-    await checkPending();
+    await assertLiveHeading(page, checking);
     await checkSearchMetadata(page, lang);
     assert.equal(requests.length, 0);
     const direct = page.waitForRequest(madridFeed + "?*");
     await page.clock.runFor(61_000);
     loadScript();
     await direct;
-    await checkPending();
+    await assertLiveHeading(page, checking);
     const done = page.waitForEvent("requestfinished", req => req.url().startsWith(madridFeed));
     release();
     await done;
@@ -288,7 +286,7 @@ for (const [path, lang, checking, unavailable] of [
     const origin = await serve(t);
     const page = await openPage(t);
     const status = page.getByRole("status");
-    const heading = status.getByRole("heading");
+    await page.addInitScript(observeHeadlines);
     await page.route("**/api/aemet-warnings*", route => route.fulfill({ json: { hasActiveWarning: true } }));
     const failures = [
       { status: 403 },
@@ -299,7 +297,8 @@ for (const [path, lang, checking, unavailable] of [
       { timeout: true },
     ];
     let checks = 0;
-    for (const failure of failures) {
+    for (const [index, failure] of failures.entries()) {
+      const loadScript = await holdScripts(page);
       let release;
       const pending = new Promise(resolve => { release = resolve; });
       await page.route(madridFeed + "?*", async route => {
@@ -314,11 +313,14 @@ for (const [path, lang, checking, unavailable] of [
       }, { times: 1 });
       const direct = page.waitForRequest(madridFeed + "?*");
       const weather = page.waitForEvent("requestfinished", req => req.url().endsWith("/api/aemet-warnings"));
-      await page.goto(origin + path);
+      await page.goto(origin + path, { waitUntil: "commit" });
+      await assertLiveHeading(page, checking);
+      assert.equal(checks, index);
+      loadScript();
       await Promise.all([weather, direct]);
       await page.clock.runFor(100);
-      assert.equal(await heading.innerText(), checking);
-      assert.ok((await status.ariaSnapshot()).includes(checking));
+      await assertLiveHeading(page, checking);
+      assert.deepEqual(await page.evaluate(() => window.headlines), [checking]);
       if (failure.timeout) {
         await page.clock.runFor(10_000);
       } else {
@@ -327,11 +329,9 @@ for (const [path, lang, checking, unavailable] of [
         await done;
       }
       await page.clock.runFor(100);
-      assert.equal(await heading.innerText(), unavailable);
+      await assertLiveHeading(page, unavailable);
       if (failure.timeout) release();
-      assert.ok((await status.ariaSnapshot()).includes(unavailable));
-      assert.equal(await page.locator("main time, main aside").count(), 0);
-      assert.match(await status.innerText(), /06:00 – 22:00/);
+      assert.deepEqual(await page.evaluate(() => window.headlines), [checking, unavailable]);
       assert.match(await status.getByRole("link").getAttribute("href"), /^https:\/\/www\.madrid\.es\//);
     }
     assert.equal(checks, failures.length);

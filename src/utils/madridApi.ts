@@ -53,6 +53,10 @@ export async function fetchRetiroStatus({ now, signal, simulation }: StatusReque
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await checkAlert(now, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+  } catch (error) {
+    // Headers alone can invalidate a response while its body is still arriving.
+    controller.abort();
+    throw error;
   } finally {
     clearTimeout(timeout);
   }

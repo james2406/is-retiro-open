@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeHeadlines } from "./headlines.mjs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { after, before } from "node:test";
@@ -35,13 +36,7 @@ export async function visit(t, { path, start }, {
     await page.clock.install({ time: device - 1000 });
     await page.clock.pauseAt(device);
     if (hidden) await page.addInitScript(changeVisibility, true);
-    await page.addInitScript(() => {
-      window.headlines = [];
-      new MutationObserver(() => {
-        const heading = document.querySelector('[role="status"] h1')?.innerText;
-        if (heading && heading !== window.headlines.at(-1)) window.headlines.push(heading);
-      }).observe(document, { subtree: true, childList: true, characterData: true });
-    });
+    await page.addInitScript(observeHeadlines);
   }
   await page.route("**/*", route => {
     const url = new URL(route.request().url());

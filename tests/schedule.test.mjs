@@ -157,3 +157,46 @@ test("closing clears history after a failed final refresh", async t => {
   await assertClosed(page, summer);
   assert.equal(await page.locator("main time, main aside").count(), 0);
 });
+
+async function holdFinalRefresh(t) {
+  const start = "2026-07-15T21:58:58Z";
+  let hold;
+  const delayed = new Promise(resolve => { hold = resolve; });
+  const { page, requests } = await visit(t, { ...summer, start }, {
+    onPark: (route, count) => {
+      if (count === 1) return answer(route, 6);
+      if (count === 2) return hold(route);
+      return route.fulfill({ status: 503, headers: { "Access-Control-Allow-Origin": "*" } });
+    },
+  });
+  await page.getByText("Estanque cerrado").waitFor();
+  await page.clock.runFor(60_000);
+  const route = await delayed;
+  return { page, requests, route };
+}
+
+for (const outcome of ["success", "failure", "disconnection"]) {
+  test("a late " + outcome + " applies closing before suspended timers run", async t => {
+    const { page, requests, route } = await holdFinalRefresh(t);
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 5000);
+    if (outcome === "disconnection") await page.context().setOffline(true);
+    if (outcome === "failure") await route.fulfill({ status: 503, headers: { "Access-Control-Allow-Origin": "*" } });
+    else await answer(route, 1);
+
+    await assertClosed(page, summer);
+    assert.deepEqual(await page.evaluate(() => window.headlines), ["Checking status…", "CLOSED", summer.night]);
+    assert.equal(await page.locator("main time, main aside").count(), 0);
+    assert.deepEqual(requests, { park: 2, weather: 1 });
+  });
+}
+
+test("a reply after sleeping through closing and opening triggers a new check without history", async t => {
+  const { page, requests, route } = await holdFinalRefresh(t);
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 7 * 60 * 60 * 1000);
+  await answer(route, 1);
+  await page.getByRole("status").getByRole("heading", { name: "Status unavailable" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.headlines),
+    ["Checking status…", "CLOSED", "Checking status…", "Status unavailable"]);
+  assert.equal(await page.locator("main time, main aside").count(), 0);
+  assert.equal(requests.park, 3);
+});

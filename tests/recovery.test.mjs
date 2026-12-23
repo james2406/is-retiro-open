@@ -215,3 +215,55 @@ function resume(page) {
     for (const name of ["focus", "online", "pageshow"]) window.dispatchEvent(new Event(name));
   });
 }
+
+test("reconnecting after device sleep shows checking and restores history if the retry fails", async t => {
+  const start = "2026-07-04T10:00:00Z";
+  let hold;
+  const retry = new Promise(resolve => { hold = resolve; });
+  const { page, requests } = await visit(t, { path: "/en", start }, {
+    onPark: (route, count) => count === 1 ? answer(route, 6) : hold(route),
+  });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "CLOSED" }).waitFor();
+  await page.context().setOffline(true);
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 600_000);
+  await page.context().setOffline(false);
+  const route = await retry;
+  await status.getByRole("heading", { name: "Checking status…" }).waitFor();
+  assert.equal(await page.locator("main time, main aside").count(), 0);
+  await deny(route);
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  const history = page.locator("main aside");
+  assert.match(await history.innerText(), /Previous status · CLOSED/);
+  assert.equal(await history.locator("time").innerText(), "04/07/2026, 12:00");
+  assert.equal(requests.park, 2);
+});
+
+test("an older cached alert cannot replace a newer check after a brief disconnection", async t => {
+  const start = "2026-07-04T08:01:00Z";
+  const { page } = await visit(t, { path: "/en", start }, {
+    onPark: (route, count) => {
+      if (count === 1) return answer(route, 6);
+      return answer(route, 1, 30);
+    },
+  });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "CLOSED" }).waitFor();
+  await page.context().setOffline(true);
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  await page.clock.runFor(5000);
+  const retry = page.waitForEvent("requestfinished", req => parkURL.test(req.url()));
+  await page.context().setOffline(false);
+  await retry;
+  await page.clock.runFor(100);
+  assert.equal(await status.getByRole("heading").innerText(), "Status unavailable");
+  const history = page.locator("main aside");
+  assert.match(await history.innerText(), /Previous status · CLOSED/);
+  assert.equal(await history.locator("time").getAttribute("datetime"), "2026-07-04T08:01:00.000Z");
+
+  await page.clock.runFor(59_900);
+  await status.getByRole("heading", { name: "OPEN" }).waitFor();
+  assert.equal(await status.locator("time").getAttribute("datetime"), "2026-07-04T08:01:35.000Z");
+  assert.equal(await history.count(), 0);
+});

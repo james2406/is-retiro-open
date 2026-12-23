@@ -17,7 +17,8 @@ for (const [locale, headline, hours, link] of [
 ] as const) {
   test(`${locale}: unavailable HTML announces no status and still provides hours and the official link`, () => {
     const html = renderToStaticMarkup(createElement(StatusCard, {
-      data: null, previous: null, t: getTranslations(locale), weatherWarnings,
+      status: { kind: "unavailable", previous: null },
+      t: getTranslations(locale), weatherWarnings,
       parkHours: resolveParkHours(new Date("2026-01-15T12:00:00Z")),
     }));
     assert.match(html, new RegExp(`role="status"[^]*<h1[^>]*>${headline}</h1>`));
