@@ -79,15 +79,14 @@ async function fetchWeatherWarnings(signal: AbortSignal): Promise<WeatherWarning
  * @returns Predictive warning signal with active/soon/later flags.
  */
 export function useWeatherWarnings({ enabled, canCheck, period }: ParkSchedule): WeatherWarningSignal {
-  const isBrowser = typeof window !== "undefined";
-
   const { data } = useQuery({
     queryKey: ["weatherWarnings", period],
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      if (!canCheck()) return EMPTY_WARNING_SIGNAL;
+      // A skipped check must not replace a real advisory with a fresh all-clear.
+      if (!canCheck()) throw new Error("Weather check no longer eligible");
 
-      if (isBrowser && (import.meta.env.DEV || import.meta.env.VITE_VERCEL_ENV === "preview")) {
+      if (import.meta.env.DEV || import.meta.env.VITE_VERCEL_ENV === "preview") {
         // In mock mode, synthesize warnings client-side so behavior is testable
         // even when local dev doesn't expose /api routes.
         const urlParams = new URLSearchParams(window.location.search);
@@ -128,8 +127,7 @@ export function useWeatherWarnings({ enabled, canCheck, period }: ParkSchedule):
     refetchInterval: 2 * 60 * 1000,
     // Warning signal is supplementary; no need for repeated retries.
     retry: false,
-    // Only run in browser
-    enabled: isBrowser && enabled,
+    enabled,
   });
 
   return data ?? EMPTY_WARNING_SIGNAL;

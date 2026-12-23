@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import { onPageResume } from "./onPageResume";
 import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
 
@@ -40,6 +40,19 @@ function useParkHours(initial: ParkHoursInfo, serverNow: () => number, fixed?: b
   return { parkHours: hours, confirmPeriod };
 }
 
+function subscribeToAvailability(update: () => void) {
+  const unsubscribe = onPageResume(update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("offline", update);
+    unsubscribe();
+  };
+}
+
+function isAvailable() {
+  return !document.hidden && navigator.onLine;
+}
+
 export function useParkSchedule(initialHours: ParkHoursInfo, timing?: PageTiming, fixedHours?: boolean) {
   // Only the difference between device readings matters. Unlike a monotonic
   // clock on some platforms, the wall clock also advances during sleep.
@@ -52,9 +65,11 @@ export function useParkSchedule(initialHours: ParkHoursInfo, timing?: PageTiming
   const { period } = parkHours;
   // A poll can run before React commits the schedule change at closing.
   const canCheck = useCallback(() => {
-    return period !== null && confirmPeriod() && !document.hidden && navigator.onLine;
+    return period !== null && confirmPeriod() && isAvailable();
   }, [confirmPeriod, period]);
-  const enabled = period !== null && (typeof document === "undefined" || !document.hidden);
+  // The tab may already be offline before the query client subscribes.
+  const available = useSyncExternalStore(subscribeToAvailability, isAvailable, () => false);
+  const enabled = period !== null && available;
   return { parkHours, period, now, enabled, canCheck, confirmPeriod };
 }
 

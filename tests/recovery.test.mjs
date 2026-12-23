@@ -267,3 +267,40 @@ test("an older cached alert cannot replace a newer check after a brief disconnec
   assert.equal(await status.locator("time").getAttribute("datetime"), "2026-07-04T08:01:35.000Z");
   assert.equal(await history.count(), 0);
 });
+
+test("a tab offline at hydration checks AEMET as soon as it reconnects", async t => {
+  const { page, requests } = await visit(t, { path: "/en", start: "2026-07-04T10:00:00Z" }, {
+    offlineAtHydration: true,
+    onPark: route => answer(route, 1),
+    onWeather: route => route.fulfill({ json: { hasActiveWarning: true } }),
+  });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  assert.deepEqual(requests, { park: 0, weather: 0 });
+
+  await page.context().setOffline(false);
+  await status.getByRole("heading", { name: "OPEN" }).waitFor();
+  await page.clock.runFor(100);
+  assert.deepEqual(requests, { park: 1, weather: 1 });
+  await status.getByText(/Active warning/).waitFor();
+});
+
+test("an offline weather interval cannot clear an active advisory", async t => {
+  const { page, requests } = await visit(t, { path: "/en", start: "2026-07-04T10:00:00Z" }, {
+    onPark: route => answer(route, 1),
+    onWeather: (route, count) => count === 1
+      ? route.fulfill({ json: { hasActiveWarning: true } })
+      : route.fulfill({ status: 503 }),
+  });
+  const status = page.getByRole("status");
+  await status.getByRole("heading", { name: "OPEN" }).waitFor();
+  await page.clock.runFor(100);
+  await status.getByText(/Active warning/).waitFor();
+  await page.context().setOffline(true);
+  await status.getByRole("heading", { name: "Status unavailable" }).waitFor();
+  await page.clock.runFor(121_000);
+  assert.deepEqual(requests, { park: 1, weather: 1 });
+  await page.context().setOffline(false);
+  await status.getByRole("heading", { name: "OPEN" }).waitFor();
+  await status.getByText(/Active warning/).waitFor();
+});

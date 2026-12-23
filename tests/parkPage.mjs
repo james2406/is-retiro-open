@@ -13,7 +13,7 @@ before(async () => { browser = await launchChromium(); });
 after(async () => browser?.close());
 
 export async function visit(t, { path, start }, {
-  javaScriptEnabled = true, hidden = false, onPark, waitForCheck = false,
+  javaScriptEnabled = true, hidden = false, offlineAtHydration = false, onPark, onWeather, waitForCheck = false,
 } = {}) {
   const now = Date.parse(start);
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -51,6 +51,7 @@ export async function visit(t, { path, start }, {
     }
     if (url.pathname === "/api/aemet-warnings") {
       requests.weather++;
+      if (onWeather) return onWeather(route, requests.weather);
       return route.fulfill({ json: { hasActiveWarning: false } });
     }
     if (url.origin !== origin) return route.abort();
@@ -58,6 +59,12 @@ export async function visit(t, { path, start }, {
     if (url.pathname.startsWith("/_vercel/")) return route.fulfill({ body: "" });
     return route.fulfill({ path: "dist" + url.pathname });
   });
+  if (offlineAtHydration) {
+    await page.route("**/assets/*.js", async route => {
+      await page.context().setOffline(true);
+      await route.fallback();
+    }, { times: 1 });
+  }
   const first = waitForCheck && page.waitForResponse(parkURL);
   await page.goto(origin + path);
   await first;
