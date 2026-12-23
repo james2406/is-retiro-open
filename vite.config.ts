@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { defineConfig, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import status from "./api/status";
+import retiredStatus from "./api/status";
 import vercel from "./vercel.json";
 
 function localPages(server: ViteDevServer | PreviewServer) {
@@ -17,7 +17,8 @@ function localPages(server: ViteDevServer | PreviewServer) {
         res.writeHead(redirect.permanent ? 308 : 307, { Location: redirect.destination + search });
         return res.end();
       }
-      if (pathname === "/api/status") return await status(req, res);
+      const destination = vercel.rewrites.find(rule => rule.source === pathname)?.destination ?? pathname;
+      if (destination === "/api/status") return retiredStatus(req, res);
       if (pathname !== "/" && pathname !== "/en") return next();
       const locale = pathname === "/" ? "es" : "en";
       const { localAddress, localPort } = req.socket;

@@ -2,22 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import App from "../App";
+import { StatusCard } from "./StatusCard";
 import { resolveParkHours } from "../utils/parkHours";
-import type { Locale } from "../i18n";
+import { getTranslations, type Locale } from "../i18n";
 import type { RetiroStatus } from "../types";
-import { Providers } from "./Providers";
 
 function statusHtml(locale: Locale, details: Partial<RetiroStatus>) {
-  const initialData: RetiroStatus = {
+  const data: RetiroStatus = {
     code: 6, status: "closed", message: "Estado actual del parque",
-    updated_at: "2026-08-14T22:15:00.000Z",
+    updated_at: "2026-08-14T12:15:00.000Z",
     source_updated_at: "13/08/2026",
     incidents: "De 14:00 a 20:00", observations: null,
     ...details,
   };
-  return renderToStaticMarkup(createElement(Providers, {
-    children: createElement(App, { initialData, locale, initialHours: resolveParkHours(new Date(initialData.updated_at)) }),
+  return renderToStaticMarkup(createElement(StatusCard, {
+    status: { kind: "verified", reading: data },
+    t: getTranslations(locale), parkHours: resolveParkHours(new Date(data.updated_at)),
+    weatherWarnings: {
+      hasActiveWarning: false, hasWarningWithin2Hours: false, hasWarningLaterToday: false,
+      activeWarningSeverity: null, nextWarningOnset: null, nextWarningSeverity: null, fetchedAt: null,
+    },
   }));
 }
 
@@ -61,8 +65,8 @@ for (const locale of ["es", "en"] as const) {
     });
     process.env.TZ = "America/Los_Angeles";
     const html = statusHtml(locale, {});
-    assert.match(html, es ? /Última comprobación.*15\/08\/2026.*00:15/ : /Last successful check.*15\/08\/2026.*00:15/);
-    assert.match(html, /<time dateTime="2026-08-14T22:15:00.000Z"/i);
+    assert.match(html, es ? /Última comprobación.*14\/08\/2026.*14:15/ : /Last successful check.*14\/08\/2026.*14:15/);
+    assert.match(html, /<time dateTime="2026-08-14T12:15:00.000Z"/i);
     assert.doesNotMatch(html, /Official status as of|Estado oficial desde/);
   });
 }

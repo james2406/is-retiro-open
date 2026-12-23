@@ -26,87 +26,77 @@ Madrid City Council.
 ## 2. Architecture Overview
 
 Vercel renders Spanish (`/`) and English (`/en`) on each request. The page
-function reads `GET /api/status` and resolves regular hours in Europe/Madrid.
-The same reading, locale and initial hours drive the HTML, theme, accessible
-announcement, social metadata and React hydration. Both pages work without
-JavaScript. HTML uses `Cache-Control: no-store`.
+function supplies the locale, regular hours and a server time reference.
+HTML uses `Cache-Control: no-store`. Neither the renderer nor the build
+requests a park alert. Each visible, online tab checks Madrid directly
+during regular hours.
 
 ```mermaid
 graph LR
-    Browser -->|Page request| Page[Spanish or English page function]
-    Page -->|GET /api/status| CDN[Regional Vercel cache]
-    Browser -->|Poll /api/status| CDN
-    CDN -->|Miss or expiry| Status[Status function]
-    Status -->|Check park alert| Madrid[Madrid City Council]
-    Browser -.->|Only if Madrid denied the server request| Madrid
+    Page[Localized page function] -->|Schedule and server time| Browser
+    Browser -->|Park alert during regular hours| Madrid[Madrid City Council]
+    Browser -->|Weather during regular hours| Weather["/api/aemet-warnings"]
+    Weather --> AEMET
 ```
 
-### 2.1 Freshness
+On 23 December 2026 Madrid repeatedly denied requests from Vercel while
+a visitor's browser could reach the feed. The cause is unknown. The
+[decision to check in the browser](https://github.com/james2406/is-retiro-open/issues/50)
+makes each active tab an independent caller. Madrid sees the visitor's IP
+address and site origin. Requests omit credentials and the referrer, bypass
+the browser cache and reject redirects. Madrid can also deny browser
+requests. Reconsider shared checks if Vercel can reliably reach Madrid again.
 
-- The status function checks Madrid. Successful responses have a
-  **60-second regional Vercel CDN lifetime**. Browsers must revalidate
-  before reuse. There is no stale-while-revalidate period for park alerts.
-  Different regions may check Madrid independently.
-- When Madrid returns HTTP 403, the status function returns an uncached
-  502 with `X-Madrid-Status: 403`. The server-rendered page and metadata
-  show status unavailable. On hydration or a poll, the browser can then
-  check the same public feed directly within the original ten-second deadline.
-  This sends the visitor's IP and origin to Madrid, without credentials or
-  a referrer. The browser uses the same alert validation as the server.
-  A successful direct reading stays in that tab. The next poll starts with
-  the shared API again.
-- Both locales and browser polls use the same path without query parameters
-  for live checks. Production rendering uses the canonical site origin.
-  Protected previews use their own `VERCEL_URL` and the server-side
-  `VERCEL_AUTOMATION_BYPASS_SECRET` for the status request.
-- The renderer rejects a last successful check older than 60 seconds. It
-  serves unavailable HTML and social metadata and the browser retries on
-  hydration. The browser uses elapsed time instead of comparing device and
-  server clocks. To decide when to recheck, it counts from the page request
-  (or navigation start if timing is missing). This can prompt an early check
-  if the request spent time waiting to reach the server.
-- A poll checks the reading against the server clock estimates and the
-  response's `Date` and `Age` headers. For a direct check, the browser uses
-  the uncached API error's `Date` plus elapsed time until Madrid's headers
-  arrive. It subtracts any age indicated by Madrid's visible `Date` or `Age`,
-  using the older estimate. The browser requests the feed with `cache: no-store`.
-  If `Age` is missing, hidden by CORS or malformed, the direct response must
-  explicitly include `no-store` in `Cache-Control`. A proxy can refresh `Date`
-  independently, so a recent date alone cannot establish freshness.
-  On both paths, the body download counts toward age. If the browser
-  cannot rule out expiry in transit, it
-  checks `/api/status` once more within the original ten-second deadline.
-  Only another qualifying denial triggers another direct Madrid request.
-  When a whole-second cache header leaves the final
-  second uncertain, it lets that second elapse before checking again.
-  A second uncertain reply yields status unavailable.
-  A failed check or expired reading shows status unavailable. For the
-  HTTP 403 exception above, the browser check fails only if the direct
-  request also fails or cannot supply a valid, fresh reading.
-- A fresh reading skips the initial browser fetch. Active tabs poll every
-  60 seconds, check overdue readings on focus or return to visibility, and
-  recheck on reconnect. A change just after a successful check can take
-  nearly two minutes to reach a tab if it polls just before cache expiry.
-- `/status.json` permanently redirects (HTTP 308) to `/api/status`. Following
-  the redirect gives the same response, including errors, with no separate
-  status cache or static fallback.
-- `/en/` permanently redirects to `/en` and preserves the query string.
+### 2.1 Schedule and first paint
+
+Use `Europe/Madrid` throughout. Regular hours start at 06:00 inclusive and
+end at 22:00 October–March or midnight April–September, exclusive. The
+browser uses navigation timing to bound the time between server rendering
+and parsing the page. The server rendered after the request started and
+before the first response byte arrived. Without those timings, the browser
+uses the full navigation duration up to parsing as the upper bound.
+
+The upper bound includes device sleep during delivery. After parsing,
+both estimates advance by elapsed device time, including sleep. The browser
+checks only when both estimates fall in the same period of regular hours.
+This can delay opening checks or bring closure forward by the uncertainty
+in delivery time. The tab recalculates the schedule on wake, focus,
+visibility changes and reconnection before checking either service.
+There is no clock request. Changing the device clock during a visit can
+skew the estimate until reload.
+
+- During regular hours, the visible heading and polite status announcement
+  begin with **Comprobando estado…** or **Checking status…**. Hydration
+  preserves that answer until the first check settles. Without JavaScript,
+  the page explains that checking access requires JavaScript and provides
+  regular hours and Madrid's official link.
+- Outside regular hours, show **Cerrado por horario** or **Closed outside
+  regular hours**, regular hours and the official link, with or without
+  JavaScript. At closing, discard current and previous readings, check times,
+  incident details and reopening guidance, even after a red alert. Ignore
+  late replies. A tab that slept through closing also drops the old reading.
+- Neither park nor weather requests run overnight. At 06:00 a visible,
+  online tab starts a new check and resumes weather checks. A hidden tab
+  waits until visible. An alert can still prevent entry at 06:00.
 
 ### 2.2 Builds and deployment
 
-Use the normal Vercel deployment process for code and asset changes.
-For incident response, follow the [rollback procedure](docs/status-verification.md#recovery-and-rollback).
 `npm run build` type-checks the app, bundles the client and page renderer,
-and prepares static assets and localized manifests. It requires no Madrid
-connection and emits no park reading. A new alert reaches visitors through
-cache expiry and polling without a scheduled job, deploy hook or release.
+and prepares static assets and localized manifests. The build needs no
+live feeds and emits no park reading. A new park alert reaches active tabs
+through polling without a rebuild, scheduled job or deploy hook.
 
-All functions run in Paris (`cdg1`). In preview, placing the renderer in
-`iad1` split its status checks from browser polls reaching the Paris cache.
-[Vercel limits Hobby deployments to one region](https://vercel.com/docs/functions/configuring-functions/region#limits).
-The shared setting also moves the AEMET proxy to Paris, which may change
-upstream latency. Its cache, advisory rules and post-hydration loading are
-unchanged. Check `/api/aemet-warnings` on preview before rollout.
+The Vite development and preview servers use the same retirement handler
+as Vercel. An internal rewrite sends `/status.json` to `/api/status`.
+Both paths return **410 Gone** with `Cache-Control: no-store`, an empty
+body and no redirect or upstream request. Some browsers remember the old
+permanent redirect and request the destination directly. Visitors running
+the older app may need to reload to start direct checks.
+
+The permanent redirect from `/en/` to `/en` preserves the query string.
+The independent AEMET service retains its own caching rules. Follow the
+[release and recovery checks](docs/status-verification.md) on preview
+and after deployment.
 
 ## 3. Data Source Integration
 
@@ -139,7 +129,7 @@ unchanged. Check `/api/aemet-warnings` on preview before rollout.
 > confirms that Code 5 represents a standard "Red Alert" where gates are locked
 > and access is prohibited, indistinguishable from Code 6 for the end user.
 > Madrid code 7 is likewise indistinguishable from internal code 6 for the end
-> user and is normalized by the status function.
+> user and is normalized in the browser.
 
 ## 4. Frontend Design
 
@@ -160,77 +150,94 @@ unchanged. Check `/api/aemet-warnings` on preview before rollout.
   normal text. The grey unavailable page keeps a white heading and dark,
   full-opacity details and history. A polite live region announces status updates.
 - **Localization:** Both languages are available in the first HTML response.
-- **Regular hours:** 06:00 to midnight from April through September and
-  06:00 to 22:00 from October through March. Outside those hours, alerts 1–4
-  show regular night closure. Alerts 5–7 retain the alert closure. Active
-  tabs recalculate hours at minute boundaries and on return to visibility.
-  They advance Madrid time from the server render using elapsed time. After
-  sleep, a successful check can move the clock forward using the verified
-  timestamp and response headers. A device clock set fast or slow cannot
-  override the server's schedule.
+- **Regular hours** remain visible in every state. During the final hour,
+  the page can show a closing reminder alongside a verified alert.
 
 ## 5. Technical Implementation Details
 
-### 5.1 Request Logic and Resilience
+### 5.1 Direct checks and recovery
 
-The status function bounds the Madrid request to eight seconds. An upstream
-timeout returns HTTP 504. Other upstream errors, missing park data and invalid
-payloads return HTTP 502. These JSON errors use `Cache-Control: no-store`.
-The page function and browser allow up to ten seconds for the status request.
+A visible, online tab makes one park request on startup during regular hours
+and refreshes every 60 seconds through the final hour. A routine refresh
+keeps the verified answer and its original check time visible for up to the
+ten-second request deadline, including the body download.
 
-On failure or disconnection the page shows **Status unavailable**, regular
-hours and the official link. A prior reading in an open tab appears only as
-history with its last successful check. Automatic checks continue and restore
-the current answer on success.
+Use the page time reference when the headers arrive. Take the older age
+estimate from Madrid's visible `Date` and `Age`. Check a visible `Date`
+against the latest possible time, and use the earlier bound to avoid
+overstating how recently the check succeeded. When `Age` is missing,
+hidden by CORS or malformed, require an explicit `no-store` directive in
+the response's `Cache-Control`. An intermediary can refresh `Date` alone.
+Allow for whole-second header precision, transit and body download when
+enforcing the 60-second limit on incoming readings. Reject any reading
+whose freshness cannot be established. Even within that limit, a response
+older than this tab's last successful check in the same period of regular
+hours is unverifiable. Show status unavailable and preserve the newer
+reading as history. Compare check times only within that period. The first
+valid check after opening can have a timestamp just before 06:00.
+
+A denial, timeout, invalid or stale reading, or disconnection shows
+**Estado no disponible** or **Status unavailable**, regular hours and the
+official link. Disregard late replies from interrupted checks. Only a
+successful check in this tab during the same period of regular hours can
+supply **Estado anterior** or **Previous status**. Display that answer
+with its original Madrid date and time outside the live region. Keep it
+in memory until recovery, closing or reload. There is no separate expiry
+timer, persistent storage or sharing between tabs.
+
+Pause polling while hidden or offline. On return or reconnection, check
+once if due or unavailable, coalescing simultaneous events and avoiding
+overlapping requests. After a long sleep, show checking while obtaining a
+fresh answer. A successful check automatically restores the verified status.
 
 ### 5.2 Reading the Status Response
 
-See `RetiroStatus` in `src/types.ts` for the successful response contract.
+The browser converts a validated Madrid record into `RetiroStatus` in `src/types.ts`.
 
 - `updated_at` is the ISO timestamp of the last successful Madrid check.
-  Cache hits, page loads and failed checks do not advance it. The page
-  displays it in Madrid time.
+  Each fresh valid result advances it even when the code is unchanged.
+  Failed checks leave it unchanged. Display it in Madrid time.
 - `source_updated_at` carries Madrid's incident date or dates
-  (`FECHA_INCIDENCIA`), independent of when the service checked the feed.
+  (`FECHA_INCIDENCIA`), independent of when the browser checked the feed.
 - `incidents` carries incident hours. `observations` carries Madrid's notes.
   Optional `reopening_guidance` means inspections must finish (1) or visitors
-  should consult the observations (2). Neither value predicts a time.
+  should consult the observations (2). Preserve the original Spanish notes.
+  If Madrid refers to missing observations, explain that none were provided.
+  Neither instruction predicts a reopening time.
 
 ## 6. Development and Testing
 
 ### 6.1 Local checks
 
-After `npm ci`, run `npm test` for the domain and HTTP checks. With Chromium
-installed for Playwright (or `CHROMIUM_PATH` set), run `npm run test:startup`
-for built pages, hydration, polling and the legacy redirect, and
-`npm run test:recovery` for outages and reconnects.
-
-To check build independence on macOS, deny outbound connections for the
-build alone, then run the startup tests against that same output.
-
-```sh
-sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' npm run build
-node --test tests/startup.test.mjs
-```
-
-Use `npm run dev` for development or `npm run preview` to serve an existing
-build. Local servers exercise the HTTP routes without Vercel's regional
-cache. Verify CDN reuse and expiry separately on a deployed preview.
+After `npm ci`, run `npm test` for Madrid feed validation, freshness,
+schedule and AEMET checks. With Chromium installed for Playwright (or
+`CHROMIUM_PATH` set), run `npm run test:startup` for the built pages,
+hydration, schedule boundaries and both retired URLs, then
+`npm run test:recovery` for outages and reconnects. See the
+[release checks](docs/status-verification.md) for a network-isolated build.
 
 #### Simulations
 
-Use development or Vercel preview for these fixtures. Simulated responses
-are uncached. Production ignores simulation parameters.
+Open a page with `npm run dev`, `npm run preview` after building, or on a
+Vercel preview. Production ignores simulation parameters. The page passes
+the simulation to the browser. The browser supplies the simulated reading
+during regular hours without contacting Madrid. Both retired URLs always
+return 410, including with simulation parameters.
 
-- `/?code=3&time=day` shows a yellow alert during regular hours.
-- `/en?code=3&time=night` shows regular night closure in English.
-- `/?code=5` shows guidance 2 and the accompanying Spanish observations.
-- `/en?code=6` shows guidance 1 about finishing inspections.
-- `/?mock=unavailable` simulates a failed check.
-- `/?mock=true&code=1&time=day&warningScenario=active` adds a weather
-  advisory. Other warning scenarios are `none`, `soon` and `later`.
+| Page | Expected result |
+| --- | --- |
+| `/?code=3&time=day` | Checking, then yellow restrictions |
+| `/en?code=5&time=day` | Closure with Spanish observations about reopening |
+| `/en?code=6&time=day` or code 7 | Closure pending inspections |
+| `/?mock=unavailable&time=day` | Failed check with no history on first load |
+| `/en?code=5&time=night` | Scheduled closure without park or weather checks |
+| `/?mock=true&code=1&time=day&warningScenario=active` | Open with a separate weather advisory |
 
-`code` accepts 1–7. `time=day` and `time=night` freeze only regular hours.
+`code` accepts 1–7. An invalid code simulates failure. `mock=true` without
+a code picks a random code from 1–6. `time=day` and `time=night` fix only
+the schedule. To simulate weather, use `mock=true` with `warningScenario`
+set to `none`, `active`, `soon` or `later` in development or a Vercel
+preview build. A park simulation alone can still request weather.
 
 ### 6.2 License & Attribution
 
@@ -242,24 +249,17 @@ Data is used under the _Madrid Open Data_ license.
 
 ## 7. Rich Media Previews
 
-`src/pageMetadata.ts` fills the Open Graph and Twitter tags at request time.
-The description, image and alt text follow the same localized park status
-as the first visible answer. Include the last successful check in the social
-description when available. Search descriptions stay evergreen. Social
-platforms may keep earlier previews in their own caches. On Vercel previews,
-image URLs point to that deployment's HTTPS origin. Canonical and language
-alternate links always point to production. Preview credentials never appear
-in image URLs.
+`src/pageMetadata.ts` supplies neutral localized search, Open Graph and
+Twitter descriptions. The title asks about access. The description,
+image and alt text cover regular hours and park alerts without a current
+answer or check time, even during closures or outages. Social platforms
+can keep older previews in their own caches.
 
-The 1200×630 PNGs in `public/og/` cover six normalized alert codes, navy
-night closure and gray status unavailable in Spanish and English. To change
-artwork or copy, run `npm run generate-og` and commit the regenerated images.
-The generator uses `canvas`, the bundled Inter Bold font and the app's themes.
-An alert change only changes which image the page selects.
-
-Check the raw HTML in both locales for resolved image URLs and localized
-descriptions and alt text. Verify the images load for daytime, night and
-unavailable fixtures.
+Each locale has one 1200×630 PNG, `public/og/es.png` or `public/og/en.png`.
+On Vercel previews the absolute image URLs use that deployment's HTTPS
+origin without credentials. Canonical and language alternate links always
+point to production. To change the artwork or copy, run `npm run generate-og`
+and commit both regenerated images.
 
 ## 8. Weather Alert Integration (AEMET)
 
@@ -409,8 +409,11 @@ The warning data is a TAR archive containing CAP (Common Alerting Protocol) XML 
 
 #### Client-Side Fetch via Proxy API
 
-Weather warnings are fetched **client-side** after hydration, via a proxy
-API endpoint that fetches from AEMET.
+During regular hours the browser requests weather warnings after hydration
+through the independent AEMET proxy. A tab that starts offline requests
+weather as soon as it is visible and online during regular hours. Skipping
+a check preserves the last successful advisory for that period without
+renewing its cache lifetime. Park checks proceed independently.
 
 **Why a proxy:**
 
@@ -422,7 +425,7 @@ API endpoint that fetches from AEMET.
 ```mermaid
 graph LR
     User[User Browser] -- 1. Load Page --> Page[Page function]
-    Page -- 2. HTML with park status --> React[React App]
+    Page -- 2. HTML with schedule and time --> React[React App]
     React -- 3. Fetch Warnings --> Proxy["/api/aemet-warnings"]
     Proxy -- 4. Call AEMET API with key --> AEMET[AEMET OpenData API]
     Proxy -- 5. Return warnings --> React
@@ -431,7 +434,7 @@ graph LR
 
 #### Data Flow
 
-1. Client loads page, React hydrates
+1. React hydrates and waits for regular hours in a visible, online tab
 2. `useWeatherWarnings` hook fetches `/api/aemet-warnings`
 3. Proxy endpoint checks cache; if stale (>5 min), calls AEMET API
 4. Proxy calls `/avisos_cap/ultimoelaborado/area/72` with API key
@@ -443,9 +446,7 @@ graph LR
    - `hasWarningLaterToday`: next warning is later on same Madrid date
    - `nextWarningOnset`, `activeWarningSeverity`, `nextWarningSeverity`
 8. Proxy returns full signal payload
-9. Client combines signal + park code in two decision helpers:
-   - `closureAdvisory`: advisory state (`likely_closed_now`, `warning_soon`, `closing_later_today`)
-   - `primaryStatus`: main UI status (`official`, `night` or `unavailable`)
+9. The client uses `closureAdvisory` to evaluate the signal alongside a verified park code.
 10. React displays any applicable advisory separately from the park status
 
 #### Caching Strategy
@@ -555,10 +556,10 @@ The `/api/aemet-warnings` endpoint:
 
 The `useWeatherWarnings` hook:
 
-1. Fetches `/api/aemet-warnings` on mount
+1. Fetches `/api/aemet-warnings` during regular hours when visible and online
 2. Caches result for 5 minutes (client-side)
 3. Does not refetch on window focus
-4. Refetches every 2 minutes while page is open
+4. Refetches every 2 minutes while visible and online during regular hours
 5. Returns full warning signal object (defaults to empty signal on error)
 
 ### 8.7 Limitations and Future Improvements

@@ -1,120 +1,118 @@
-import { useState, useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { onPageResume } from "./onPageResume";
 import type { RetiroStatus } from "../types";
-import { fetchRetiroStatus, STATUS_MAX_AGE_MS } from "../utils/madridApi";
+import { fetchRetiroStatus, REQUEST_TIMEOUT_MS, STATUS_MAX_AGE_MS, type ParkSimulation } from "../utils/madridApi";
+import type { ParkSchedule } from "./useParkSchedule";
 
-const queryKey = ["retiroStatus"];
+type CheckResult =
+  | { kind: "verified"; reading: RetiroStatus }
+  | { kind: "unavailable"; previous: RetiroStatus | null };
 
-export interface PageTiming {
-  requestReceivedAt: number;
-  renderedAt: number;
-  /** Browser time when the inline page data was parsed, before hydration. */
-  parsedAt?: number;
-}
+export type ParkStatus = CheckResult | { kind: "checking" } | { kind: "scheduled-closure" };
 
-// Server timestamps at the browser's monotonic time origin.
-function elapsedClock(earliest: number, latest: number) {
-  // Some devices pause the monotonic timer during sleep. A wall clock jump
-  // invalidates our upper bound but must never change park hours directly.
-  const wallOrigin = Date.now() - performance.now();
-  return {
-    earliest: () => earliest + performance.now(),
-    latest: () => {
-      const elapsed = performance.now();
-      return Date.now() - elapsed > wallOrigin + 1000 ? Infinity : latest + elapsed;
-    },
-  };
-}
+const MISSED_REFRESH_MS = STATUS_MAX_AGE_MS + REQUEST_TIMEOUT_MS;
 
-function serverTimeBounds(timing?: PageTiming) {
-  if (!timing || typeof window === "undefined") return { earliest: Date.now, latest: Date.now };
-  const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
-  const sent = navigation?.requestStart ?? 0;
-  const received = navigation?.responseStart || (timing.parsedAt ?? performance.now());
-  // The server received the request after it was sent and rendered the page
-  // before it arrived. Use these bounds until the next verified reading.
-  return elapsedClock(timing.renderedAt - received, timing.requestReceivedAt - sent);
-}
+export function useRetiroStatus(
+  { canCheck, confirmPeriod, clock, period }: ParkSchedule,
+  simulation?: ParkSimulation,
+): ParkStatus {
+  const [result, setResult] = useState<{ period: string; status: CheckResult } | null>(null);
 
-export function useRetiroStatus(initialData: RetiroStatus | null, timing?: PageTiming) {
-  const [serverNow, setServerNow] = useState(() => serverTimeBounds(timing));
-  const client = useQueryClient();
-  const { data, dataUpdatedAt, isError, refetch } = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchRetiroStatus({
-      clock: {
-        ...serverNow,
-        advance(earliest, latest) {
-          if (signal.aborted || !timing) return;
-          const previousUpper = serverNow.latest();
-          const previousLower = serverNow.earliest();
-          if (earliest <= previousLower && Number.isFinite(previousUpper)) return;
-
-          // Recover after sleep without letting an older cached reply rewind time.
-          const elapsed = performance.now();
-          const lower = Math.max(earliest, previousLower);
-          const upper = Number.isFinite(previousUpper) && previousUpper >= lower
-            ? Math.min(latest, previousUpper) : latest;
-          setServerNow(elapsedClock(lower - elapsed, Math.max(lower, upper) - elapsed));
-        },
-      },
-    }),
-    retry: false,
-    initialData: initialData ?? undefined,
-    initialDataUpdatedAt: initialData
-      ? Date.now() - (serverNow.latest() - Date.parse(initialData.updated_at))
-      : undefined,
-    staleTime: STATUS_MAX_AGE_MS,
-    refetchInterval: STATUS_MAX_AGE_MS,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-
-  // Keep the earlier answer historical until a reconnect check settles, even
-  // if the disconnection lasted less than a minute. Hydrate from SSR first.
-  const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {
-    const offline = () => {
-      setDisconnected(true);
-      // Discard any outstanding check, including an initial load with no data.
-      // Otherwise reconnect can join that request and restore an old answer.
-      void client.cancelQueries({ queryKey });
-    };
-    const online = async () => {
-      await refetch({ cancelRefetch: false });
-      setDisconnected(!navigator.onLine);
-    };
-    if (!navigator.onLine) offline();
-    window.addEventListener("offline", offline);
-    window.addEventListener("online", online);
-    return () => {
-      window.removeEventListener("offline", offline);
-      window.removeEventListener("online", online);
-    };
-  }, [client, refetch]);
+    if (!period) {
+      setResult(null);
+      return;
+    }
+    const { now } = clock;
+    let timer: number | undefined;
+    let startedAt = 0;
+    let offlineTick: number | undefined;
+    let pending: AbortController | undefined;
+    let last: CheckResult | undefined;
 
-  // A CDN hit may already be nearly a minute old when the poll succeeds.
-  // Check its original timestamp on tab switches and window focus.
-  useEffect(() => {
-    const onFocus = () => {
-      if (document.hidden || !navigator.onLine) return;
-      const overdue = Date.now() - dataUpdatedAt >= STATUS_MAX_AGE_MS;
-      if (isError || !data || overdue || serverNow.latest() - Date.parse(data.updated_at) >= STATUS_MAX_AGE_MS) {
-        void refetch({ cancelRefetch: false });
+    const lastReading = () => last?.kind === "verified" ? last.reading : last?.previous ?? null;
+    const publish = (status: CheckResult) => {
+      last = status;
+      setResult({ period, status });
+    };
+
+    async function check(resuming = false) {
+      if (!canCheck()) return;
+      const time = now();
+      const elapsed = time - startedAt;
+      if (pending) {
+        // Device sleep can suspend both the fetch and its deadline.
+        if (elapsed < REQUEST_TIMEOUT_MS) return;
+        pending.abort();
       }
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [data, dataUpdatedAt, isError, refetch, serverNow]);
+      // After a missed refresh window the old answer is only useful as
+      // history if verification fails. Keep it off screen while checking.
+      const missedRefresh = time - (offlineTick ?? startedAt) >= MISSED_REFRESH_MS;
+      offlineTick = undefined;
+      if (missedRefresh || (resuming && last?.kind !== "unavailable")) setResult(null);
+      startedAt = time;
+      // Measure the minute from dispatch, so a slow request or timeout
+      // doesn't postpone the next check.
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => check(), STATUS_MAX_AGE_MS);
+      pending = new AbortController();
+      const { signal } = pending;
+      const next = await fetchRetiroStatus({ ...clock, signal, simulation }).catch(() => null);
+      if (signal.aborted || !confirmPeriod()) return;
+      pending = undefined;
+      if (now() - startedAt >= STATUS_MAX_AGE_MS) {
+        // The deadline fired on wake before the next poll could run.
+        void check(true);
+        return;
+      }
+      const previous = lastReading();
+      if (!next || (previous && Date.parse(next.updated_at) < Date.parse(previous.updated_at))) {
+        publish({ kind: "unavailable", previous });
+      } else {
+        publish({ kind: "verified", reading: next });
+      }
+    }
 
-  const unavailable = disconnected || isError;
-  return {
-    now: serverNow.earliest,
-    data: unavailable ? null : data ?? null,
-    previous: unavailable ? data ?? null : null,
-  };
+    // While offline, keep track of elapsed minutes without polling. A
+    // suspended timer leaves a gap even if it fires just before reconnect.
+    function trackOfflineTime() {
+      const time = now();
+      if (offlineTick !== undefined && time - offlineTick >= MISSED_REFRESH_MS) return;
+      offlineTick = time;
+      timer = window.setTimeout(trackOfflineTime, STATUS_MAX_AGE_MS);
+    }
+
+    function offline() {
+      window.clearTimeout(timer);
+      pending?.abort();
+      pending = undefined;
+      if (!confirmPeriod()) return;
+      trackOfflineTime();
+      publish({ kind: "unavailable", previous: lastReading() });
+    }
+
+    function resume(event?: Event) {
+      if (event instanceof PageTransitionEvent && !event.persisted) return;
+      // A cached response can age out before the next scheduled poll.
+      if (pending || last?.kind !== "verified") return void check(true);
+      const lastCheck = Math.min(startedAt, Date.parse(last.reading.updated_at));
+      if (now() - lastCheck >= STATUS_MAX_AGE_MS) void check(true);
+    }
+
+    if (navigator.onLine) resume();
+    else offline();
+    window.addEventListener("offline", offline);
+    const unsubscribe = onPageResume(resume);
+    return () => {
+      window.clearTimeout(timer);
+      pending?.abort();
+      window.removeEventListener("offline", offline);
+      unsubscribe();
+    };
+  }, [canCheck, confirmPeriod, clock, period, simulation]);
+
+  // A new period must never render the last period's answer, even before
+  // React has cleaned up the previous effect.
+  if (!period) return { kind: "scheduled-closure" };
+  return result?.period === period ? result.status : { kind: "checking" };
 }

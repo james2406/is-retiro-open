@@ -2,6 +2,8 @@ export type Locale = "es" | "en";
 
 export interface Translations {
   headerTitle: string;
+  checking: string;
+  enableJavaScript: string;
   incidentDate: string;
   incidentHours: string;
   closureWithHours: string;
@@ -16,6 +18,7 @@ export interface Translations {
   warningSoonDescription: string;
   closingLaterTodayDescription: string;
   adjustedStatusNote: string;
+  scheduledClosure: string;
   parkHoursClosedForNight: string;
   parkHoursClosingSoon: string;
   parkHoursRegular: string;
@@ -36,6 +39,8 @@ export interface Translations {
 
 const translations: Record<Locale, Translations> = {
   es: {
+    checking: "Comprobando estado…",
+    enableJavaScript: "Activa JavaScript para comprobar el acceso actual al parque.",
     headerTitle: "¿Está abierto el Retiro?",
     incidentDate: "Fecha de la incidencia",
     incidentHours: "Horario de la incidencia",
@@ -52,7 +57,8 @@ const translations: Record<Locale, Translations> = {
     closingLaterTodayDescription: "Posible cierre más tarde hoy.",
     adjustedStatusNote:
       "El parte oficial del parque puede retrasarse durante alertas activas de AEMET.",
-    parkHoursClosedForNight: "Horario nocturno. Abre a las 06:00.",
+    scheduledClosure: "Cerrado por horario",
+    parkHoursClosedForNight: "Las alertas pueden limitar el acceso incluso durante el horario habitual.",
     parkHoursClosingSoon: "Cierra a las {time}",
     parkHoursRegular: "Horario habitual: {open} – {close}",
     dataProvidedBy: "Datos facilitados por el",
@@ -81,6 +87,8 @@ const translations: Record<Locale, Translations> = {
     },
   },
   en: {
+    checking: "Checking status…",
+    enableJavaScript: "Enable JavaScript to check current access to the park.",
     headerTitle: "Is Retiro Open?",
     incidentDate: "Incident date",
     incidentHours: "Incident hours",
@@ -97,7 +105,8 @@ const translations: Record<Locale, Translations> = {
     closingLaterTodayDescription: "May close later today.",
     adjustedStatusNote:
       "Official park status may lag while an AEMET warning is active.",
-    parkHoursClosedForNight: "Night hours. Opens at 06:00.",
+    scheduledClosure: "Closed outside regular hours",
+    parkHoursClosedForNight: "Alerts may restrict access even during regular hours.",
     parkHoursClosingSoon: "Closes at {time}",
     parkHoursRegular: "Regular hours: {open} – {close}",
     dataProvidedBy: "Data provided by",

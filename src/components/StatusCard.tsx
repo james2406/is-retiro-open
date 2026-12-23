@@ -3,6 +3,7 @@ import type {
   RetiroStatus,
   WeatherWarningSignal,
 } from "../types";
+import type { ParkStatus } from "../hooks/useRetiroStatus";
 import type { Translations } from "../i18n";
 import {
   resolveClosureAdvisory,
@@ -10,22 +11,16 @@ import {
 } from "../utils/closureAdvisory";
 import { checkTime } from "../utils/checkTime";
 import { formatIncidentHours } from "../utils/incidentHours";
-import { resolveParkHours, type ParkHoursInfo } from "../utils/parkHours";
+import type { ParkHoursInfo } from "../utils/parkHours";
 import { resolvePrimaryStatus, statusHeadline } from "../utils/primaryStatus";
 
 const pillClasses = "flex items-center gap-3 bg-black/20 rounded-xl px-5 py-4";
 
 interface StatusCardProps {
-  data: RetiroStatus | null;
-  previous: RetiroStatus | null;
+  status: ParkStatus;
   weatherWarnings: WeatherWarningSignal;
   parkHours: ParkHoursInfo;
   t: Translations;
-}
-
-function historicalStatus(previous: RetiroStatus, t: Translations) {
-  const hours = resolveParkHours(new Date(previous.updated_at));
-  return statusHeadline(resolvePrimaryStatus(previous.code, hours.state).variant, t);
 }
 
 function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
@@ -38,21 +33,22 @@ function LastCheck({ reading, t }: { reading: RetiroStatus; t: Translations }) {
 }
 
 export function StatusCard({
-  data,
-  previous,
+  status,
   weatherWarnings,
   parkHours,
   t,
 }: StatusCardProps) {
+  const data = status.kind === "verified" ? status.reading : null;
+  const previous = status.kind === "unavailable" ? status.previous : null;
   const { theme, variant } = resolvePrimaryStatus(data?.code, parkHours.state);
   let description: string;
   const observations = data?.observations?.trim();
   let advisoryState: ClosureAdvisoryState = "none";
 
-  if (!data) {
-    description = t.unavailable.description;
-  } else if (variant === "night") {
+  if (status.kind === "scheduled-closure") {
     description = t.parkHoursClosedForNight;
+  } else if (!data) {
+    description = status.kind === "checking" ? "" : t.unavailable.description;
   } else {
     description = t.status[data.code].description;
     if (data.incidents && data.code >= 5) {
@@ -104,12 +100,17 @@ export function StatusCard({
               minWidth: "min(90vw, 800px)",
             }}
           >
-            {statusHeadline(variant, t)}
+            {status.kind === "checking" ? (
+              <>
+                <span className="requires-js">{t.checking}</span>
+                <noscript>{t.enableJavaScript}</noscript>
+              </>
+            ) : statusHeadline(variant, t)}
           </h1>
 
           {/* Description Section */}
           <div className="mt-6 flex flex-col items-center gap-2">
-            <p className="text-xl sm:text-2xl font-medium">{description}</p>
+            {description && <p className="text-xl sm:text-2xl font-medium">{description}</p>}
 
             <p className={`flex items-center gap-1.5 text-base sm:text-lg font-medium${data ? " opacity-90" : ""}`}>
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -191,7 +192,7 @@ export function StatusCard({
         {/* Keep history accessible without announcing an old answer as current. */}
         {previous && (
           <aside className="mt-6 text-center">
-            <p className="font-semibold">{t.previousStatus} · {historicalStatus(previous, t)}</p>
+            <p className="font-semibold">{t.previousStatus} · {statusHeadline(previous.code, t)}</p>
             <p>
               <LastCheck reading={previous} t={t} />
             </p>
